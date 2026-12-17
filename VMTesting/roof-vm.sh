@@ -9,15 +9,25 @@ usage() {
     echo "  build-compile, compile-clienttestconsole (default amd64)"
     echo "  build-runtime, compile-engine[-ia|-beta|-release], run-engine (default amd64)"
     echo "  compile-pf, run-engine-full (Raspberry Pi 5 / arm64 only)"
+    echo "  run-engine [amd64] --test, run-engine-full [arm64] --test"
     exit 1
 }
 
-[[ $# -ge 1 && $# -le 2 ]] || usage
+[[ $# -ge 1 && $# -le 3 ]] || usage
 action=$1
-arch=${2:-amd64}
-if [[ -z ${2:-} && ( $action == compile-pf || $action == run-engine-full ) ]]; then
+arch=${2:-}
+test_option=${3:-}
+if [[ $arch == --test && $# == 2 ]]; then
+    arch=
+    test_option=--test
+fi
+if [[ -n $test_option ]]; then
+    [[ $test_option == --test && ( $action == run-engine || $action == run-engine-full ) ]] || usage
+fi
+if [[ -z $arch && ( $action == compile-pf || $action == run-engine-full ) ]]; then
     arch=arm64
 fi
+arch=${arch:-amd64}
 case "$arch" in
     arm64) rid=linux-arm64 ;;
     amd64|x64) arch=amd64; rid=linux-x64 ;;
@@ -50,6 +60,28 @@ run_pi() {
     fi
 }
 
+run_engine_test() {
+    local options=(--rm --network none --platform "linux/$arch" --name "roof-test-$arch"
+        -e ROOF_VM_TEST=1 -v "roof-test-$arch:/roof")
+    if [[ $arch == amd64 && $action == run-engine ]]; then
+        local output="$SRC_DIR/VM_PUBLISHED_ARTIFACTS/linux-x64"
+        docker run "${options[@]}" --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /etc/Roof:uid=1654,gid=1654,mode=0700 \
+            -v "$output/Roof.Engine:/engine:ro" -v "$output/Roof.ClientTestConsole:/client:ro" \
+            --entrypoint /bin/bash roof-runtime-amd64 /usr/local/bin/roof-vm --test
+    elif [[ $arch == arm64 && $action == run-engine-full ]]; then
+        docker run "${options[@]}" -d --privileged --hostname roof-test --add-host roof-test:127.0.0.1 \
+            --tmpfs /run --tmpfs /run/lock \
+            --mount "type=bind,src=$SRC_DIR/Roof.Engine/VM_PUBLISHED_ARTIFACTS/Roof.Engine,dst=/engine/Roof.Engine,readonly" \
+            -v "$SRC_DIR/Roof.ClientTestConsole/VM_PUBLISHED_ARTIFACTS:/client:ro" \
+            -v roof-test-arm64-keys:/etc/Roof -v roof-test-arm64-storage:/srv/roof roof-runtime
+        trap 'docker stop roof-test-arm64 >/dev/null' EXIT
+        docker exec roof-test-arm64 /bin/bash /usr/local/bin/roof-vm --test arm64
+    else
+        usage
+    fi
+}
+
 case "$action" in
     build-compile)
         docker build --platform "linux/$arch" -t "roof-compile-$arch" -f "$SCRIPT_DIR/compile_$arch.dockerfile" "$SCRIPT_DIR"
@@ -73,7 +105,9 @@ case "$action" in
         publish Roof.PathFinder
         ;;
     run-engine|run-engine-full)
-        if [[ $arch == amd64 ]]; then
+        if [[ $test_option == --test ]]; then
+            run_engine_test
+        elif [[ $arch == amd64 ]]; then
             [[ $action == run-engine ]] || usage
             docker run --rm --platform linux/amd64 --name roof-runtime-amd64 \
                 --cap-drop ALL --security-opt no-new-privileges \

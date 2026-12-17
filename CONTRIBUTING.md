@@ -4,7 +4,7 @@ Roof welcomes focused contributions from DFLab and the wider community. [Steve Y
 
 ## Choose the Right Channel
 
-- Use [Roof issues](https://github.com/Data-Foundation-Lab/Roof/issues) for public bugs, proposals and development questions concerning Engine, PathFinder, Client, Common, NativeAppSDK or VMTesting.
+- Use [Roof issues](https://github.com/Data-Foundation-Lab/Roof/issues) for public bugs, proposals and development questions concerning the engine, PathFinder, Client, Common, NativeAppSDK or VMTesting.
 - Report suspected vulnerabilities privately under [SECURITY.md](SECURITY.md), including issues whose security impact is uncertain. Do not put exploit details, credentials, private logs or user data in public issues or pull requests.
 
 Check existing issues before opening another. For bugs, provide the source revision, component, platform, expected and actual behaviour, and a minimal reproduction using synthetic data. For features, explain the use case and compatibility implications. Discuss substantial architecture, protocol, storage-format, dependency or platform changes with the maintainer before implementation. Small corrections need no prior issue.
@@ -43,7 +43,7 @@ This policy does not assign a new license to existing unallocated material. Cont
 
 Follow [DEVELOPMENT.md](DEVELOPMENT.md) and [BUILDING.md](BUILDING.md). Work in a focused branch or fork and submit a pull request against the intended integration branch. Match existing conventions, avoid unrelated changes, and update relevant documentation and tests where available.
 
-For affected managed libraries, build the relevant project without launching Engine; for example:
+For affected managed libraries, build the relevant project without launching the engine; for example:
 
 ```bash
 dotnet build Src/Roof.Client/Roof.Client.csproj -c Debug
@@ -54,9 +54,9 @@ Report what you actually built or exercised, including the platform, configurati
 
 ## Existing Development Limitations
 
-Developer Preview 0.1.0 is experimental and source-only. It provides no production support guarantee, packaged applications, complete independent deployment or fully reproducible release workflow. Engine targets Raspberry Pi 5/Linux ARM64, with host provisioning and infrastructure assumptions. Hardware independence remains future work.
+Developer Preview 0.1.0 is experimental and source-only. It provides no production support guarantee, packaged applications, complete independent deployment or fully reproducible release workflow. The engine targets Raspberry Pi 5/Linux ARM64, with host provisioning and infrastructure assumptions. Hardware independence remains future work.
 
-Engine can change accounts, passwords, SSH, permissions, networking and startup services, replace its executable and reboot even when development builds are involved. Use disposable hardware or a dedicated test VM with isolated networking and no production credentials or mounts. VMTesting uses privileged Docker containers and writable host mounts; run its workflow inside a disposable VM. Build configuration alone does not isolate host state.
+The engine can change accounts, passwords, SSH, permissions, networking and startup services, replace its executable and reboot even when development builds are involved. Use disposable hardware or a dedicated test VM with isolated networking and no production credentials or mounts. VMTesting uses privileged Docker containers and writable host mounts; run its workflow inside a disposable VM. Build configuration alone does not isolate host state.
 
 Endpoints are source placeholders; independent relay/release infrastructure is not supplied. Security/device checks include stubs, and current protocol, shared-storage and platform limitations remain material. Read the current limitations in [README.md](README.md#known-limitations) and the execution boundaries in [DEVELOPMENT.md](DEVELOPMENT.md#8-security-sensitive-development) before running anything. Never commit real keys, installation configuration, passwords, private logs or user files.
 

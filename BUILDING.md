@@ -77,7 +77,7 @@ The initial release focuses on the existing supported implementation.
 
 Roof.Engine is built for Linux ARM64, targeting Raspberry Pi 5 deployment.
 
-The supplied Roof.PathFinder build scripts also target Linux ARM64. For independent Linux x64 Engine testing see [VMTesting](VMTesting/readme.md#independent-linux-x64).
+The supplied Roof.PathFinder build scripts also target Linux ARM64. For independent Linux x64 engine testing see [VMTesting](VMTesting/readme.md#independent-linux-x64).
 
 The reusable Roof.Client and Roof.Common libraries target .NET 10 and can be built using the installed .NET 10 SDK on an appropriate development environment.
 
@@ -176,7 +176,7 @@ chmod +x roof-vm.sh
 
 ### 4.2 Compiling Roof.Engine
 
-Engine commands default to Linux x64. Append `arm64` to each command for the Raspberry Pi 5 examples below.
+The engine commands default to Linux x64. Append `arm64` to each command for the Raspberry Pi 5 examples below.
 
 | Configuration | Command                  |
 | ------------- | ------------------------ |
@@ -554,7 +554,7 @@ The principal supplied components include:
 
 The ARM64 image is used by the existing Roof.Engine and Roof.PathFinder compilation workflows.
 
-The build-compile, compile-engine, build-runtime and run-engine commands default to independent Linux AMD64. Docker uses `linux/amd64` and .NET uses `linux-x64`. The x64 workflow publishes into `Src/VM_PUBLISHED_ARTIFACTS/linux-x64/<project>/` and uses `runtime_amd64.dockerfile`. The explicit `arm64` Engine workflow retains its original paths. See [the VMTesting guide](VMTesting/readme.md) for Windows and Unix commands.
+The build-compile, compile-engine, build-runtime and run-engine commands default to independent Linux AMD64. Docker uses `linux/amd64` and .NET uses `linux-x64`. The x64 workflow publishes into `Src/VM_PUBLISHED_ARTIFACTS/linux-x64/<project>/` and uses `runtime_amd64.dockerfile`. The explicit `arm64` engine workflow retains its original paths. See [the VMTesting guide](VMTesting/readme.md) for Windows and Unix commands.
 
 VMTesting is licensed under Apache-2.0.
 

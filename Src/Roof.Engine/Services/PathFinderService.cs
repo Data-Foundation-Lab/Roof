@@ -269,7 +269,7 @@ namespace Roof.Engine.Services
                     return;
                 }
 
-                // Enforce the Engine's payload limit before creating client state or decrypting.
+                // Enforce the engine's payload limit before creating client state or decrypting.
                 if (packet.Payload.Length > MAX_CLIENT_PAYLOAD_BYTES ||
                     Encoding.UTF8.GetByteCount(packet.Payload) > MAX_CLIENT_PAYLOAD_BYTES)
                 {

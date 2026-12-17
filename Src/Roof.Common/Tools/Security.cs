@@ -325,7 +325,7 @@ namespace Roof.Common.Tools
 
         public static string GenerateStrongPassword(int length)
         {
-            // Omit colons for compatibility with older Engine password validators.
+            // Omit colons for compatibility with older engine password validators.
             const string validChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890!@#$%^&*()_+-=[]{}|;,.<>?";
             StringBuilder password = new StringBuilder();
             byte[] randomBytes = new byte[length];

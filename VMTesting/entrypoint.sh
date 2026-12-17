@@ -1,9 +1,148 @@
 #!/bin/bash
+set -eu
 
-# If the command starts with systemd, use that
-if [[ "$1" == "/lib/systemd/systemd" ]]; then
+if [[ ${1:-} != --test ]]; then
     exec "$@"
+fi
+
+fail() {
+    echo "Engine test failed. $*" >&2
+    exit 1
+}
+
+# Only the wrappers' dedicated test volumes may be used here.
+[[ $PWD == /roof && ${ROOF_VM_TEST:-} == 1 ]] || fail "Use the VMTesting run command."
+console=/client/Roof.ClientTestConsole
+engine=/engine/Roof.Engine
+[[ -x $console && -x $engine ]] || fail "Compile Engine and ClientTestConsole for this architecture first."
+
+pid=
+cleanup() {
+    if [[ -n $pid ]]; then
+        kill -TERM "$pid" 2>/dev/null || true
+        timeout 10 tail --pid="$pid" -f /dev/null || kill -KILL "$pid" 2>/dev/null || true
+        wait "$pid" || true
+    fi
+    if [[ -d keys.saved && ! -e keys ]]; then
+        mv keys.saved keys
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+verify_engine_log() {
+    local line=0 next marker
+    local markers=(
+        "ManageHost=$1"
+        'ClientManagerService initialized'
+        'PathFinderService initialized'
+        'UpdateService initialized'
+        'ResourceManagerService initialized'
+        'Engine startup completed'
+        'Successfully terminated UpdateService'
+        'Successfully terminated ResourceManagerService'
+        'Successfully terminated ClientManagerService'
+        'Successfully terminated PathFinderService'
+        'Engine shutdown completed'
+    )
+    for marker in "${markers[@]}"; do
+        next=$(grep -nFm1 "$marker" /tmp/roof.log | cut -d: -f1)
+        [[ $next -gt $line ]] || fail "Missing or out of order: $marker"
+        line=$next
+    done
+    grep -Fq 'Failed to decrypt client command packet' /tmp/roof.log || fail "Missing wrong-key rejection."
+    grep -Fq 'The command packet was invalid' /tmp/roof.log || fail "Missing client ID rejection."
+}
+
+run_engine() {
+    local expected_mode=${1:-False} identity
+    "$engine" >/tmp/roof.log 2>&1 &
+    pid=$!
+    timeout 90 "$console" --test
+    kill -TERM "$pid"
+    timeout 65 tail --pid="$pid" -f /dev/null || fail "Shutdown exceeded 65 seconds."
+    wait "$pid" || fail "Engine exited with status $?."
+    pid=
+
+    verify_engine_log "$expected_mode"
+    "$console" --test saved
+    identity=$(cut -d' ' -f1 /tmp/roof-expected)
+    [[ ${first_identity:-$identity} == "$identity" ]] || fail "Installation ID changed."
+    first_identity=$identity
+}
+
+key_digest() (
+    cd "$1" || exit 1
+    [[ $(stat -c %a .) == 700 ]] || fail "Expected mode 0700 on the key directory."
+    for file in *.key; do
+        [[ $(stat -c %a "$file") == 600 ]] || fail "Expected mode 0600 on each key."
+    done
+    sha256sum *.key
+)
+
+prepare_managed_installation() {
+    # The existing full runtime boots systemd. The engine configures the SSH service.
+    local attempt
+    for attempt in {1..30}; do
+        [[ -S /run/systemd/private ]] && break
+        sleep 1
+    done
+    [[ -S /run/systemd/private ]] || fail "systemd did not start within 30 seconds."
+    groupadd -f roofsftpusers
+    usermod -aG roofsftpusers roof
+    chown root:root /home/roof
+    chmod 755 /home/roof
+    systemctl start ssh
+
+    if [[ ! -e roof_config/config.json ]]; then
+        run_engine
+        "$console" --test managed
+        mv keys /etc/Roof/
+        mv playground /srv/roof/
+    fi
+}
+
+verify_managed_storage() {
+    local dir acl entry settings
+    [[ $(stat -c %U:%G:%a /srv/roof) == root:root:755 ]] || fail "Unexpected chroot owner or mode."
+    for dir in /srv/roof/playground{,/docs}; do
+        [[ $(stat -c %U:%G:%a "$dir") == root:roofsftpusers:2770 ]] || fail "Unexpected owner or mode for $dir."
+        acl=$(getfacl -cp "$dir")
+        for entry in user::rwx group::rwx mask::rwx other::---; do
+            grep -Fxq "default:$entry" <<< "$acl" || fail "Missing default ACL $entry on $dir."
+        done
+    done
+
+    systemctl is-active --quiet ssh || fail "SSH is inactive."
+    sshd -t
+    settings=$(sshd -T -C user=roof,host=localhost,addr=127.0.0.1)
+    grep -Fxq 'chrootdirectory /srv/roof' <<< "$settings" || fail "Unexpected SSH chroot."
+    grep -Fxq 'forcecommand internal-sftp -d /playground -u 0007' <<< "$settings" || fail "Unexpected SFTP command."
+    runuser -u roof -- test -w /srv/roof/playground/docs/note.txt || fail "The roof user cannot write note.txt."
+}
+
+if [[ ${2:-} == arm64 ]]; then
+    prepare_managed_installation
+    before=$(key_digest /etc/Roof/keys)
+    run_engine True
+    run_engine True
+    [[ $(key_digest /etc/Roof/keys) == "$before" ]] || fail "Appliance keys changed."
+    verify_managed_storage
+    echo "PASS managed restart, key persistence, SSH and ACLs"
 else
-    # Otherwise, run the command (allows for bash and other commands)
-    exec "$@"
+    [[ $EUID != 0 ]] || fail "Expected an unprivileged user."
+    if [[ -d keys.saved && ! -e keys ]]; then
+        mv keys.saved keys
+    fi
+    run_engine
+    before=$(key_digest keys)
+    run_engine
+    [[ $(key_digest keys) == "$before" ]] || fail "Local keys changed."
+
+    # Keep the original keys on the volume while testing the fallback on tmpfs.
+    cp -a keys /etc/Roof/
+    mv keys keys.saved
+    run_engine
+    [[ ! -e keys && $(key_digest /etc/Roof/keys) == "$before" ]] || fail "Appliance key fallback changed the keys."
+    echo "PASS independent restart and appliance key fallback"
 fi

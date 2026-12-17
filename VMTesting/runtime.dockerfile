@@ -19,7 +19,7 @@ LABEL io.balena.device-type="raspberrypi5"
 
 # Update and upgrade the package lists
 RUN apt-get update && apt-get upgrade -y && \
-    apt-get install -y systemd systemd-sysv dbus sudo openssh-server iproute2
+    apt-get install -y systemd systemd-sysv dbus sudo openssh-server iproute2 acl
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     less \
@@ -71,5 +71,8 @@ RUN rm -f /lib/systemd/system/multi-user.target.wants/* \
 
 CMD ["/lib/systemd/systemd"]
 
-# Default command (can be overridden)
-#ENTRYPOINT ["/lib/systemd/systemd"]
+# Leave Docker's CPU emulation handlers alone when the privileged Pi container stops.
+RUN systemctl mask systemd-binfmt.service proc-sys-fs-binfmt_misc.automount
+
+COPY entrypoint.sh /usr/local/bin/roof-vm
+RUN sed -i 's/\r$//' /usr/local/bin/roof-vm
