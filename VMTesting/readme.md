@@ -1,8 +1,40 @@
 # Roof Engine and Client Compilation and Testing Guide
 
-This guide outlines the existing Docker-based Linux ARM64 build workflow for Roof Engine and the local .NET 10 build workflow for Roof Client. It also covers running the Roof Engine in a testing environment using Docker.
+Both wrappers use Docker. Run the commands from `VMTesting/` with Docker configured for Linux containers and native execution or emulation of the target CPU. On Windows replace `./roof-vm.sh` with `roof-vm.bat`. Use one runtime at a time because both publish TCP 8671 and UDP 6969.
 
-Run these scripts only inside a disposable test VM with isolated networking. They launch privileged containers with writable host mounts. The runtime image uses public test passwords, allows root SSH login and publishes SSH and Roof ports on the Docker host. Keep production state, credentials and networks outside this environment. See [privileged development and test execution](../DEVELOPMENT.md#83-privileged-development-and-test-execution).
+| Target | Architecture argument | Runtime | Persistent state |
+| --- | --- | --- | --- |
+| Independent Linux x64 | Default, `amd64` or `x64` | Ordinary user, foreground Engine, loopback ports | Docker volume `roof-engine-amd64` |
+| Raspberry Pi 5 environment | `arm64` | Privileged ARM64 Debian, optional systemd | Original Engine artifact directory mounted at `/roof` |
+
+### Independent Linux x64
+
+```sh
+./roof-vm.sh build-compile
+./roof-vm.sh compile-engine
+./roof-vm.sh build-runtime
+./roof-vm.sh run-engine
+```
+
+Docker uses `linux/amd64` and .NET uses `linux-x64`. The compiler publishes NativeAOT output under `Src/VM_PUBLISHED_ARTIFACTS/linux-x64/Roof.Engine/`. The runtime mounts that directory read-only at `/engine`. The working directory `/roof` is writable by the image's app user. There is no sudo, SSH port, systemd or privileged container. The default Docker network permits outbound access. Use Debug for local testing because other configurations enable update checks with known ARM64 assumptions.
+
+On first start expect `ManageHost=False`. From the Docker host use a local client at `127.0.0.1:8671` and send `ROOF_PRESENCE_BEAM` to UDP `127.0.0.1:6969` for `ROOF_PRESENCE_BEAM_ALIVE`. Register a synthetic client and write a playground file. Stop with Ctrl+C or `docker stop -t 60 roof-runtime-amd64`. Repeat `run-engine` and reconnect with the saved client key to check the file and installation identity. Rebuilding the executable leaves `keys/`, `roof_config/`, `playground/` and `Logs/` in the named volume. For a fresh installation, only if all test data can be discarded, stop the container and remove that volume with `docker volume rm roof-engine-amd64`.
+
+All dual-platform commands default to AMD64. Append `arm64` to each build and run command for Raspberry Pi 5. `compile-clienttestconsole` publishes alongside the x64 Engine in its own project directory. `compile-pf` and `run-engine-full` are ARM64-only and still select ARM64 when called without an argument.
+
+#### Troubleshooting AMD64 on Apple Silicon
+
+If `compile-engine` reports `exec /bin/bash: exec format error`, test the compiler image without mounting the source tree.
+
+```sh
+docker run --rm --platform linux/amd64 --entrypoint /bin/bash roof-compile-amd64 -c 'uname -m'
+```
+
+Expect `x86_64`. If the same error occurs, check AMD64 emulation in Docker Desktop. Once other containers can safely stop, restart Docker Desktop and repeat the check. If it succeeds, retry `./roof-vm.sh compile-engine`. Selecting `arm64` changes the output to a Raspberry Pi build.
+
+### Raspberry Pi 5 precautions
+
+Run the Pi runtime actions only inside a disposable test VM with isolated networking. They launch privileged containers with writable host mounts. The runtime image uses public test passwords, allows root SSH login and publishes SSH and Roof ports on the Docker host. Keep production state, credentials and networks outside this environment. See [privileged development and test execution](../DEVELOPMENT.md#83-privileged-development-and-test-execution).
 
 ## Table of Contents
 
@@ -11,7 +43,7 @@ Run these scripts only inside a disposable test VM with isolated networking. The
    - [Installing Docker](#installing-docker)
    - [Compiling Roof Engine for ARM64 Linux](#compiling-roof-engine-for-arm64-linux)
    - [Compiling Roof Client on Native Platforms](#compiling-roof-client-on-native-platforms)
-   - [Ancillary x64 Linux Build Limitations](#ancillary-x64-linux-build-limitations)
+   - [Independent Linux x64](#independent-linux-x64)
 3. [Running Roof Engine in the Testing Environment](#running-roof-engine-in-the-testing-environment)
    - [Setting Up the Runtime Environment](#setting-up-the-runtime-environment)
    - [Testing the Roof Engine](#testing-the-roof-engine)
@@ -24,7 +56,7 @@ Run these scripts only inside a disposable test VM with isolated networking. The
 Before proceeding, ensure you have the following prerequisites installed on your system:
 
 - **Docker**: Docker is required to build and run the Docker containers used for compilation and testing.
-- **Virtual Machine or Host Environment**: The steps outlined here are intended to be run on a virtual machine or in a dedicated testing environment. Docker must support Linux ARM64 execution, natively or through configured emulation on an x64 host.
+- **Virtual Machine or Host Environment**: The steps outlined here are intended to be run on a virtual machine or in a dedicated testing environment. The following Pi commands require Linux ARM64 support.
 
 ---
 
@@ -62,11 +94,11 @@ docker version
    Launch the Docker container with the following command:
 
    ```bash
-   WINDOWS: roof-vm.bat compile-engine
-   UNIX: ./roof-vm.sh compile-engine
+   WINDOWS: roof-vm.bat compile-engine arm64
+   UNIX: ./roof-vm.sh compile-engine arm64
    ```
 
-The Engine output is `Src/Roof.Engine/VM_PUBLISHED_ARTIFACTS/`, relative to the repository root. `compile-engine-ia`, `compile-engine-beta` and `compile-engine-release` select the other configurations and share that output directory.
+The Engine output is `Src/Roof.Engine/VM_PUBLISHED_ARTIFACTS/`, relative to the repository root. `compile-engine-ia arm64`, `compile-engine-beta arm64` and `compile-engine-release arm64` select the other configurations and share that output directory.
 
 ### Compiling Roof Client on Native Platforms
 
@@ -90,17 +122,9 @@ After installation:
 
     This path is relative to the repository root; `Roof.Common.dll` is alongside it. The existing project does not define a native `.so` or `.dylib` export workflow.
 
-### Ancillary x64 Linux Build Limitations
-
-The former `compile-client amd64` instructions were incorrect: neither wrapper dispatches `compile-client`. Use the local managed library build above.
-
-The existing AMD64 compilation recipe and `compile-clienttestconsole amd64` action use the invalid .NET RID `linux-amd64`. Docker uses `linux/amd64`; the .NET RID is `linux-x64`. These ancillary paths require a separate script correction and verification before use.
-
-The batch file's `:Compile-PathFinderBridge` label is not dispatched and references an absent project. It is obsolete. The existing PathFinder action is `compile-pf`, using `roof-compile-arm64` and `linux-arm64`; see [Building Roof.PathFinder](../BUILDING.md#5-building-roofpathfinder).
-
----
-
 ## Running Roof Engine in the Testing Environment
+
+The following commands select the Pi image. The image alone does not enable managed mode. A fresh configuration defaults to independent mode even on ARM64. Managed operation needs an existing encrypted configuration with `ManageHost=true`, its matching keys at `/etc/Roof/keys` and storage at `/srv/roof/playground`. The original Pi wrapper only persists `/roof`. Container-local appliance paths disappear on removal.
 
 ### Setting Up the Runtime Environment
 
@@ -115,8 +139,8 @@ The batch file's `:Compile-PathFinderBridge` label is not dispatched and referen
    Execute the following command to build the Docker image for the runtime environment:
 
    ```bash
-   WINDOWS: roof-vm.bat build-runtime
-   UNIX: ./roof-vm.sh build-runtime
+   WINDOWS: roof-vm.bat build-runtime arm64
+   UNIX: ./roof-vm.sh build-runtime arm64
    ```
 
 ### Testing the Roof Engine
@@ -126,15 +150,15 @@ The batch file's `:Compile-PathFinderBridge` label is not dispatched and referen
    Execute the following command to start the Roof Engine:
 
    ```bash
-   WINDOWS: roof-vm.bat run-engine
-   UNIX: ./roof-vm.sh run-engine
+   WINDOWS: roof-vm.bat run-engine arm64
+   UNIX: ./roof-vm.sh run-engine arm64
    ```
 
    To use the runtime image's default systemd command, execute the following command:
 
    ```bash
-   WINDOWS: roof-vm.bat run-engine-full
-   UNIX: ./roof-vm.sh run-engine-full
+   WINDOWS: roof-vm.bat run-engine-full arm64
+   UNIX: ./roof-vm.sh run-engine-full arm64
    ```
 
 2. **Shutdown or Leave the Terminal Open**
@@ -149,7 +173,7 @@ The batch file's `:Compile-PathFinderBridge` label is not dispatched and referen
 
 ## Shutdown Instructions
 
-Compilation containers exit and remove themselves when publishing finishes. For `run-engine`, stop Engine and exit the remaining Bash shell.
+Compilation containers exit and remove themselves when publishing finishes. For ARM64 `run-engine`, stop Engine and exit the remaining Bash shell.
 
 Exiting the `run-engine-full` interactive shell leaves its detached container running. Stop it from the host:
 
@@ -157,4 +181,4 @@ Exiting the `run-engine-full` interactive shell leaves its detached container ru
 docker stop roof-runtimeVM
 ```
 
-The wrapper uses `--rm`, so the stopped container is removed; mounted artifacts remain on the host. Docker execution was not verified during the audit because its daemon was unavailable.
+The wrapper uses `--rm`, so the stopped container is removed; mounted artifacts remain on the host.

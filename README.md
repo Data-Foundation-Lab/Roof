@@ -82,7 +82,6 @@ These are implemented experimental capabilities, not a production support or sec
 - SSH provisioning assumes Debian paths and service names (`ssh`/`sshd`) and may conflict with an existing SSH configuration, including other SFTP subsystem declarations. It is not a portable SSH configuration manager.
 - The startup unit in non-DEBUG builds detaches Engine using a shell, `setsid` and `nohup`-style redirection. It uses `Type=oneshot`, `RemainAfterExit=yes`, `KillMode=none` and no restart policy. Do not assume systemd tracks or stops the resulting Engine process as a normal supervised service.
 - Endpoint configuration, development credentials and host namespaces are not separated by build configuration. The public endpoints are placeholders, and independent infrastructure provisioning is incomplete.
-- The ancillary AMD64 Docker recipe and test-console path use the invalid .NET RID `linux-amd64` (the .NET x64 RID is `linux-x64`). `compile-client` appears in shell usage but is not dispatched. The batch file also contains an obsolete, undispatched PathFinderBridge label referencing an absent project.
 - There are no automated test projects in the current solution; ClientTestConsole is interactive. VMTesting does not establish hardware correctness or production readiness.
 
 This preview supplies source for the components documented here. It does not supply a supported independent deployment, a production-hardened general-purpose server appliance or packaged end-user applications. The current feature list and limitations describe this release; the roadmap describes subsequent development.
@@ -110,17 +109,17 @@ dotnet build Src/Roof.sln -c Debug --no-restore
 
 Building does not run Engine. The main solution declares `Debug`, `IA`, `Beta` and `Release`; nested Engine/Client solutions declare only Debug and Release, so use a project file or the main solution for IA/Beta.
 
-The established Engine and PathFinder publication workflow uses Docker, the `.NET 10 SDK / Ubuntu Noble` image, Clang, LLVM and zlib development files. Docker needs Linux ARM64 support and access to package/image registries. **The supplied compilation commands run privileged containers with writable source and output mounts; use a trusted, disposable Docker VM.**
+The established Engine and PathFinder publication workflow uses Docker, the `.NET 10 SDK / Ubuntu Noble` image, Clang, LLVM and zlib development files. Docker needs Linux ARM64 support and access to package/image registries. Compilation mounts source read-only and writes to the output directory.
 
-From `VMTesting/`, on Linux/macOS:
+For Raspberry Pi 5, select ARM64 explicitly from `VMTesting/` on Linux/macOS:
 
 ```bash
 bash roof-vm.sh build-compile arm64
-bash roof-vm.sh compile-engine
-bash roof-vm.sh compile-pf
+bash roof-vm.sh compile-engine arm64
+bash roof-vm.sh compile-pf arm64
 ```
 
-On Windows, use `roof-vm.bat` with the same arguments. Engine outputs to `Src/Roof.Engine/VM_PUBLISHED_ARTIFACTS/`; PathFinder outputs to `Src/Roof.PathFinder/VM_PUBLISHED_ARTIFACTS/`. Engine actions `compile-engine-ia`, `compile-engine-beta` and `compile-engine-release` share and overwrite the same output directory. `compile-pf` supplies no `-c`; .NET 10 publishing for this target defaults to Release. Both workflows target `linux-arm64`.
+On Windows, use `roof-vm.bat` with the same arguments. Engine outputs to `Src/Roof.Engine/VM_PUBLISHED_ARTIFACTS/`; PathFinder outputs to `Src/Roof.PathFinder/VM_PUBLISHED_ARTIFACTS/`. Engine actions `compile-engine-ia arm64`, `compile-engine-beta arm64` and `compile-engine-release arm64` share and overwrite the same output directory. `compile-pf` supplies no `-c`; .NET 10 publishing for this target defaults to Release. Both workflows target `linux-arm64`.
 
 The existing device workflow transfers built files over SFTP and executes Engine with root privileges on an already prepared Pi. This is a development procedure, not a complete installer: it does not provision the necessary hardware, OS, network, infrastructure or access policy. This README intentionally provides no general-purpose host run command.
 
@@ -190,7 +189,7 @@ Managed startup requires an encrypted configuration with `ManageHost=true` and i
 
 The local protocol remains on TCP `8671` and UDP `6969`. Engine runs in the foreground, but its startup-completed log does not guarantee that either asynchronous listener has finished binding. Actual listener responses are the acceptance check for offline ordinary-user startup and managed Pi startup.
 
-Automatic updates remain enabled in IA, BETA and RELEASE independently of `ManageHost`, including the startup internet probe and background checks after initial setup. Two limitations remain: the updater selects ARM64 artifacts on x64 and uses `sudo -n` to relaunch even with `ManageHost=false`. Architecture-aware artifact selection and unprivileged relaunch are still required for ongoing generic x64 operation. The existing x64 build-wrapper limitation is documented in [BUILDING.md](BUILDING.md).
+Automatic updates remain enabled in IA, BETA and RELEASE independently of `ManageHost`, including the startup internet probe and background checks after initial setup. Two limitations remain: the updater selects ARM64 artifacts on x64 and uses `sudo -n` to relaunch even with `ManageHost=false`. Architecture-aware artifact selection and unprivileged relaunch are still required for ongoing generic x64 operation.
 
 ### Operating System and Hardware
 
@@ -244,9 +243,11 @@ Keep real keys, configuration, passwords, user files and logs out of source cont
 
 VMTesting is a development aid for NativeAOT compilation and partial Linux runtime testing. Despite its name, its scripts create Docker containers and a Docker bridge; they do not create a fully isolated virtual machine. See [VMTesting/readme.md](VMTesting/readme.md) for commands and shutdown behavior.
 
-The runtime image uses ARM64 Debian Bookworm with systemd, SSH and development tools. It deliberately sets public test credentials (`root:root` and `roof:password123`), permits root SSH login, gives `roof` passwordless sudo and configures console autologin. **Do not expose this environment to untrusted networks.** These defaults are unsuitable for deployment.
+Independent Linux x64 is the default for the [Engine build and run commands](VMTesting/readme.md#independent-linux-x64). Engine runs unprivileged with loopback ports and a dedicated state volume.
 
-The wrappers use `--privileged` and writable mounts. Runtime actions mount `Src/Roof.Engine/VM_PUBLISHED_ARTIFACTS/` at `/roof`, so files written there persist on the Docker host. They create `roof-vm-net` on `192.168.0.0/24` with gateway `.1`; ordinary runtime uses `.253`, full runtime `.254`. This fixed subnet can conflict with an existing LAN. They publish host TCP 22/8671 and UDP 6969/8671 without a loopback-only binding. Published ports do not guarantee LAN discovery through Docker networking.
+The Raspberry Pi 5 runtime image uses ARM64 Debian Bookworm with systemd, SSH and development tools. It deliberately sets public test credentials (`root:root` and `roof:password123`), permits root SSH login, gives `roof` passwordless sudo and configures console autologin. **Do not expose this environment to untrusted networks.** These defaults are unsuitable for deployment.
+
+The Pi runtime actions use `--privileged` and writable mounts. They mount `Src/Roof.Engine/VM_PUBLISHED_ARTIFACTS/` at `/roof`, so files written there persist on the Docker host. They create `roof-vm-net` on `192.168.0.0/24` with gateway `.1`; ordinary runtime uses `.253`, full runtime `.254`. This fixed subnet can conflict with an existing LAN. They publish host TCP 22/8671 and UDP 6969/8671 without a loopback-only binding. Published ports do not guarantee LAN discovery through Docker networking.
 
 `run-engine` starts Engine in a Bash-based container without systemd as PID 1, so service operations may fail. `run-engine-full` starts a detached container named `roof-runtimeVM` with the image's systemd command and then executes Engine; it requires suitable Docker/systemd/cgroup support. Leaving its interactive shell does not stop the detached container; stop it with `docker stop roof-runtimeVM`. Removed containers leave mounted host artifacts intact.
 

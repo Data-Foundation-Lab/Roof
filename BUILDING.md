@@ -77,7 +77,7 @@ The initial release focuses on the existing supported implementation.
 
 Roof.Engine is built for Linux ARM64, targeting Raspberry Pi 5 deployment.
 
-The supplied Roof.PathFinder build scripts also target Linux ARM64. The ancillary AMD64 recipe currently uses the invalid .NET RID `linux-amd64`; it is not a working x64 build path unchanged.
+The supplied Roof.PathFinder build scripts also target Linux ARM64. For independent Linux x64 Engine testing see [VMTesting](VMTesting/readme.md#independent-linux-x64).
 
 The reusable Roof.Client and Roof.Common libraries target .NET 10 and can be built using the installed .NET 10 SDK on an appropriate development environment.
 
@@ -176,7 +176,7 @@ chmod +x roof-vm.sh
 
 ### 4.2 Compiling Roof.Engine
 
-The `roof-vm` scripts provide dedicated commands for the existing build configurations.
+Engine commands default to Linux x64. Append `arm64` to each command for the Raspberry Pi 5 examples below.
 
 | Configuration | Command                  |
 | ------------- | ------------------------ |
@@ -189,26 +189,26 @@ For example, from `VMTesting/`:
 **Linux/macOS:**
 
 ```bash
-./roof-vm.sh compile-engine
+./roof-vm.sh compile-engine arm64
 ```
 
 **Windows:**
 
 ```bat
-roof-vm.bat compile-engine
+roof-vm.bat compile-engine arm64
 ```
 
 To compile the RELEASE configuration:
 **Linux/macOS:**
 
 ```bash
-./roof-vm.sh compile-engine-release
+./roof-vm.sh compile-engine-release arm64
 ```
 
 **Windows:**
 
 ```bat
-roof-vm.bat compile-engine-release
+roof-vm.bat compile-engine-release arm64
 ```
 
 The wrapper invokes Docker using the corresponding project file, configuration and runtime identifier.
@@ -249,19 +249,19 @@ The existing VMTesting scripts include a Docker-based runtime environment.
 A runtime image can be built using:
 
 ```bash
-./roof-vm.sh build-runtime
+./roof-vm.sh build-runtime arm64
 ```
 
 The available runtime actions include:
 
 ```bash
-./roof-vm.sh run-engine
+./roof-vm.sh run-engine arm64
 ```
 
 and:
 
 ```bash
-./roof-vm.sh run-engine-full
+./roof-vm.sh run-engine-full arm64
 ```
 
 The corresponding commands are available through `roof-vm.bat` on Windows.
@@ -307,13 +307,13 @@ From the `VMTesting/` directory:
 **Linux/macOS:**
 
 ```bash
-./roof-vm.sh compile-pf
+./roof-vm.sh compile-pf arm64
 ```
 
 **Windows:**
 
 ```bat
-roof-vm.bat compile-pf
+roof-vm.bat compile-pf arm64
 ```
 
 The current wrapper passes:
@@ -464,13 +464,13 @@ The developer can then use the existing Docker build system to rebuild the affec
 For Roof.Engine:
 
 ```bash
-./roof-vm.sh compile-engine-release
+./roof-vm.sh compile-engine-release arm64
 ```
 
 For Roof.PathFinder:
 
 ```bash
-./roof-vm.sh compile-pf
+./roof-vm.sh compile-pf arm64
 ```
 
 Equivalent actions are available through the Windows batch script.
@@ -554,11 +554,7 @@ The principal supplied components include:
 
 The ARM64 image is used by the existing Roof.Engine and Roof.PathFinder compilation workflows.
 
-The AMD64 recipe currently restores with `linux-amd64`, and `compile-clienttestconsole amd64` also passes that invalid .NET RID. Docker uses `linux/amd64`; the .NET RID is `linux-x64`. The existing ancillary AMD64 workflow is blocked unchanged and requires a separate script correction and verification.
-
-`compile-client` appears in wrapper help but is not dispatched by either script. Build the managed Client project using section 7 instead. The batch file's `:Compile-PathFinderBridge` label is also not dispatched, references an absent project and uses `linux-amd64`. PathFinderBridge is obsolete; use the existing PathFinder ARM64 workflow in section 5.
-
-Run image-build actions from `VMTesting/`, since Dockerfile paths are relative to the current directory. Publish mounts each project's `VM_PUBLISHED_ARTIFACTS/` directory at `/VM_PUBLISHED_ARTIFACTS`; Engine runtime commands mount its output at `/roof`. All Engine configurations share that output directory.
+The build-compile, compile-engine, build-runtime and run-engine commands default to independent Linux AMD64. Docker uses `linux/amd64` and .NET uses `linux-x64`. The x64 workflow publishes into `Src/VM_PUBLISHED_ARTIFACTS/linux-x64/<project>/` and uses `runtime_amd64.dockerfile`. The explicit `arm64` Engine workflow retains its original paths. See [the VMTesting guide](VMTesting/readme.md) for Windows and Unix commands.
 
 VMTesting is licensed under Apache-2.0.
 
