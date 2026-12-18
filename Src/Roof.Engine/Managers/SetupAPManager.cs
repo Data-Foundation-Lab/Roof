@@ -17,6 +17,9 @@ internal class SetupAPManager
 
     public static async Task<bool> UpdateSetupAPRequirement()
     {
+        if (!ConfigurationManager.HostManagementEnabled)
+            return false;
+
         await _lifecycleLock.WaitAsync();
 
         try
@@ -83,6 +86,9 @@ internal class SetupAPManager
 
     public static async Task<bool> IsSetupAPRunning()
     {
+        if (!ConfigurationManager.HostManagementEnabled)
+            return false;
+
         try
         {
             string result = await Shell.ExecuteAsync(
@@ -112,6 +118,9 @@ internal class SetupAPManager
 
     public static async Task<bool> CreateSetupAP()
     {
+        if (!ConfigurationManager.HostManagementEnabled)
+            return false;
+
         await _lifecycleLock.WaitAsync();
 
         try
@@ -229,6 +238,9 @@ internal class SetupAPManager
 
     public static async Task<bool> StartSetupAP()
     {
+        if (!ConfigurationManager.HostManagementEnabled)
+            return false;
+
         await _lifecycleLock.WaitAsync();
 
         try
@@ -294,6 +306,9 @@ internal class SetupAPManager
 
     public static async Task<bool> StopSetupAP()
     {
+        if (!ConfigurationManager.HostManagementEnabled)
+            return false;
+
         await _lifecycleLock.WaitAsync();
 
         try

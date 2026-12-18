@@ -181,7 +181,7 @@ The updater downloads an executable, checks SHA-256 against metadata from that s
 
 The engine encrypts the entire `roof_config/config.json` using the existing AES configuration key. The encrypted payload includes `ManageHost`, the installation identity and client records. Fresh installations default to `ManageHost=false`. Run from a dedicated writable working directory: `keys/` holds the private keys (directory 0700, files 0600), `playground/` holds native storage, and `Logs/` holds logs.
 
-ConfigurationManager locates the encryption key before reading `ManageHost`, then decrypts and validates configuration before host checks or provisioning. For an existing configuration, it looks for `keys/roof_config.key` under the working directory first, falling back to `/etc/Roof/keys/roof_config.key` when the local key is absent. Missing keys, invalid ciphertext or failed integrity validation block startup. There is no separate runtime configuration file or managed-initialisation command.
+ConfigurationManager locates the encryption key before reading `ManageHost`, then decrypts and validates configuration before host checks or provisioning. For an existing configuration, it looks for `keys/roof_config.key` under the working directory first, falling back to `/etc/Roof/keys/roof_config.key` when the local key is absent. Missing keys, invalid ciphertext or failed integrity validation block startup. The engine selects host access once after successful bootstrap. Changing the in-memory field has no effect on that decision, and runtime saves preserve the selected value. There is no separate runtime configuration file or managed-initialisation command.
 
 With `ManageHost=false`, startup skips OpenSSH/SFTP provisioning, group and ACL changes, legacy playground migration, systemd registration and Wi-Fi/AP setup. Periodic AP checks are skipped while stale-client cleanup continues. Client commands for account provisioning, password changes, Wi-Fi management and host restart return a host-management-disabled response. Native storage runs under the engine process's Linux account; an authenticated Roof client does not need its own Linux account or `OSSystemUsername`.
 
@@ -189,7 +189,7 @@ Managed startup requires an encrypted configuration with `ManageHost=true` and i
 
 The local protocol remains on TCP `8671` and UDP `6969`. The engine runs in the foreground, but its startup-completed log does not guarantee that either asynchronous listener has finished binding. Actual listener responses are the acceptance check for offline ordinary-user startup and managed Pi startup.
 
-Automatic updates remain enabled in IA, BETA and RELEASE independently of `ManageHost`, including the startup internet probe and background checks after initial setup. Two limitations remain: the updater selects ARM64 artifacts on x64 and uses `sudo -n` to relaunch even with `ManageHost=false`. Architecture-aware artifact selection and unprivileged relaunch are still required for ongoing generic x64 operation.
+Automatic updates remain enabled in IA, BETA and RELEASE independently of `ManageHost`, including the startup internet probe and background checks after initial setup. Independent relaunch uses the engine process identity. Only managed relaunch uses `sudo -n`. The updater still selects ARM64 artifacts on x64.
 
 ### Operating System and Hardware
 

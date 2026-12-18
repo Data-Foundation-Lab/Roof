@@ -297,29 +297,40 @@ namespace Roof.Engine.Managers
                 return;
             }
 
-            var commandString = packet.Requests.FirstOrDefault();
-            if (packet.Requests.Any(value => value == null) || !_clientCommandDispatchTable.Keys.Any(command =>
-                string.Equals(command[0], commandString, StringComparison.OrdinalIgnoreCase) && command.Count == packet.Requests.Count))
+            var commandString = packet.Requests[0];
+            var command = _clientCommandDispatchTable.FirstOrDefault(entry =>
+                string.Equals(entry.Key[0], commandString, StringComparison.OrdinalIgnoreCase));
+            if (command.Key == null || packet.Requests.Any(value => value == null) || command.Key.Count != packet.Requests.Count)
             {
-                var command = _clientCommandDispatchTable.Keys.FirstOrDefault(command =>
-                    string.Equals(command[0], commandString, StringComparison.OrdinalIgnoreCase));
-                if (command != null && command.Count != packet.Requests.Count)
-                {
-                    var prefix = command[0];
-                    int expectedParams = command.Count - 1;
-                    Logger.LogToFile($"[ClientManager] - HandleClientCommandPacket(): Command [{prefix}] expects {expectedParams} params but got {packet.Requests.Count - 1}.", LogSeverity.Warning);
-                }
+                if (command.Key != null && command.Key.Count != packet.Requests.Count)
+                    Logger.LogToFile($"[ClientManager] - HandleClientCommandPacket(): Command [{command.Key[0]}] expects {command.Key.Count - 1} params but got {packet.Requests.Count - 1}.", LogSeverity.Warning);
+
                 Logger.LogToFile(
                     $"[ClientManager] - HandleClientCommandPacket(): The command prefix was not found or unsupported for [{commandString}].", LogSeverity.Warning);
                 return;
             }
             if (client.WithStateLock(c => c.IsDisposed))
                 return;
-            client.WithStateLock(c => c.IsVerified = true);
+
+            var prefix = command.Key[0];
+            client.WithStateLock(c =>
+            {
+                c.IsVerified = true;
+                c.ClientID = packet.ClientID;
+            });
             foreach (var previousClient in GetConnectedClientsSnapshot())
                 if (!ReferenceEquals(previousClient, client) && previousClient.WithStateLock(c =>
                     c.ClientID == packet.ClientID && c.IsInRemoteMode == client.IsInRemoteMode))
                     RemoveConnectedClient(previousClient);
+
+            // Reject authenticated host commands before opening storage or probing the host.
+            if (!ConfigurationManager.HostManagementEnabled && prefix is ("CREATE_ROOF_USER" or "ROTATE_ROOTPASSWORD"
+                or "ROTATE_CLIENTPASSWORD" or "GET_WIFI_LIST" or "CONNECT_TO_WIFI" or "GET_CURRENT_WIFI"
+                or "FORGET_CURRENT_WIFI" or "RESTART_ROOF"))
+            {
+                await RejectHostCommand(client, prefix);
+                return;
+            }
 
             if (client.WithStateLock(c => c.FSManager == null))
             {
@@ -328,10 +339,8 @@ namespace Roof.Engine.Managers
                     client.WithStateLock(c =>
                     {
                         var username = config.RegisteredClients[packet.ClientID].OSSystemUsername;
-                        if (!ConfigurationManager.GetConfiguration().ManageHost || !string.IsNullOrEmpty(username))
+                        if (!ConfigurationManager.HostManagementEnabled || !string.IsNullOrEmpty(username))
                             c.FSManager = new ClientFileSystemManager(username);
-
-                        c.ClientID = packet.ClientID;
                     });
                 }
                 catch (Exception ex)
@@ -343,74 +352,35 @@ namespace Roof.Engine.Managers
                     respPacket.AddResponse($"{commandString.ToUpperInvariant()}_COMMAND_RESULT");
                     respPacket.AddResponse("Failed to initialise client filesystem.");
 
-                    // Reply using the request identity without marking the client initialised.
-                    var responseClient = client.WithStateLock(c => new RoofClient
-                    {
-                        ClientID = packet.ClientID,
-                        EndPoint = c.EndPoint,
-                        IsInRemoteMode = c.IsInRemoteMode
-                    });
-                    await SendMessageToClient(responseClient, respPacket);
+                    await SendMessageToClient(client, respPacket);
                     RemoveConnectedClient(client);
                     return;
                 }
             }
 
-            bool commandFound = false;
-
-            foreach (var cmd in _clientCommandDispatchTable)
-            {
-                var prefix = cmd.Key[0];
-                if (!string.Equals(prefix, commandString, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                int expectedParams = cmd.Key.Count - 1;
-
-                if (packet.Requests.Count - 1 != expectedParams)
-                {
-                    Logger.LogToFile($"[ClientManager] - HandleClientCommandPacket(): Command [{prefix}] expects {expectedParams} params but got {packet.Requests.Count - 1}.", LogSeverity.Warning);
-                    break;
-                }
-
-                if (!ConfigurationManager.GetConfiguration().ManageHost && prefix is ("CREATE_ROOF_USER" or "ROTATE_ROOTPASSWORD"
-                    or "ROTATE_CLIENTPASSWORD" or "GET_WIFI_LIST" or "CONNECT_TO_WIFI" or "GET_CURRENT_WIFI"
-                    or "FORGET_CURRENT_WIFI" or "RESTART_ROOF"))
-                {
-                    var response = new RoofNetworkNativeResponsePacket { Status = false };
-                    response.AddResponse($"{prefix}_COMMAND_RESULT");
-                    response.AddResponse("Host management is disabled.");
-                    await SendMessageToClient(client, response);
-                    return;
-                }
-
-                var args = packet.Requests.Skip(1).ToList();  // last arg may include spaces
-
 #if DEBUG
-                Logger.Log($"[ClientManager] - HandleClientCommandPacket(): Executing [{prefix}]");
+            Logger.Log($"[ClientManager] - HandleClientCommandPacket(): Executing [{prefix}]");
 #else
-                Logger.LogToFile($"[ClientManager]: Executing [{prefix}]");
+            Logger.LogToFile($"[ClientManager]: Executing [{prefix}]");
 #endif
-
-                try
-                {
-                    // Complete this command before handling the next packet from this connection.
-                    if (cmd.Value.DynamicInvoke(client, args) is Task handlerTask)
-                        await handlerTask;
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogExceptionToFile($"[ClientManager] - HandleClientCommandPacket(): Exception occurred while trying to execute command [{prefix}].", ex);
-                }
-
-                commandFound = true;
-                break;
-            }
-
-            if (!commandFound)
+            try
             {
-                Logger.LogToFile(
-                    $"[ClientManager] - HandleClientCommandPacket(): The command prefix was not found or unsupported for [{commandString}].", LogSeverity.Warning);
+                var args = packet.Requests.Skip(1).ToList();
+                if (command.Value.DynamicInvoke(client, args) is Task handlerTask)
+                    await handlerTask;
             }
+            catch (Exception ex)
+            {
+                Logger.LogExceptionToFile($"[ClientManager] - HandleClientCommandPacket(): Exception occurred while trying to execute command [{prefix}].", ex);
+            }
+        }
+
+        internal static Task RejectHostCommand(RoofClient client, string prefix)
+        {
+            var response = new RoofNetworkNativeResponsePacket { Status = false };
+            response.AddResponse($"{prefix}_COMMAND_RESULT");
+            response.AddResponse("Host management is disabled.");
+            return SendMessageToClient(client, response);
         }
 
         public static async Task HandleFirstTimeClientTCPInfoRequest(NetworkMessageProvider networkMessageProvider, RoofClient client, string clientID, RoofConfiguration config)

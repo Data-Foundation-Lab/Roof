@@ -61,6 +61,9 @@ namespace Roof.Engine.Managers
 
         internal static void RequestReboot()
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+                return;
+
             // The client handler must return so shutdown can finish active requests.
             _rebootRequested = true;
             RequestShutdown();
@@ -136,7 +139,7 @@ namespace Roof.Engine.Managers
                 Console.Error.Flush();
             }
 
-            if (_rebootRequested)
+            if (_rebootRequested && ConfigurationManager.HostManagementEnabled)
             {
                 var rebootResult = await Shell.ExecuteAsync("sudo reboot");
                 if (rebootResult.Contains("Error:", StringComparison.OrdinalIgnoreCase))

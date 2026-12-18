@@ -64,6 +64,11 @@ namespace Roof.Engine.Managers
             return SafePath.CanonicalizeUnder(Path.Combine(KeyDirectory, $"{clientID}.key"), KeyDirectory);
         }
 
+        // Only successful bootstrap can grant host access. Concurrent and repeated callers
+        // share one decision, independent of the mutable configuration and key location.
+        private static readonly Lazy<Task<bool>> _bootstrap = new(InitializeCore);
+        internal static bool HostManagementEnabled { get; private set; }
+
         private static RoofConfiguration _configuration = new();
         private static bool _installationLoaded;
 
@@ -77,7 +82,7 @@ namespace Roof.Engine.Managers
             var safeKeyDir = KeyDirectory;
             var safeKeyFile = SafePath.CanonicalizeUnder(path, safeKeyDir);
             Directory.CreateDirectory(safeKeyDir, PRIVATE_DIRECTORY_FILE_MODE);
-            if (_configuration.ManageHost)
+            if (HostManagementEnabled)
             {
                 string result = await Shell.ExecuteAsync(
                     $"sudo chown root:root -- {SafePath.ShellQuote(safeKeyDir)} && sudo chmod 700 -- {SafePath.ShellQuote(safeKeyDir)}");
@@ -102,7 +107,7 @@ namespace Roof.Engine.Managers
                     await stream.WriteAsync(keyBytes.Concat(ivBytes).ToArray());
                 }
 
-                if (_configuration.ManageHost)
+                if (HostManagementEnabled)
                 {
                     string result = await Shell.ExecuteAsync(
                         $"sudo chown root:root -- {SafePath.ShellQuote(temporaryPath)} && sudo chmod 600 -- {SafePath.ShellQuote(temporaryPath)}");
@@ -165,7 +170,9 @@ namespace Roof.Engine.Managers
             }
         }
 
-        public static async Task<bool> Initialize()
+        public static Task<bool> Initialize() => _bootstrap.Value;
+
+        private static async Task<bool> InitializeCore()
         {
             try
             {
@@ -201,7 +208,10 @@ namespace Roof.Engine.Managers
 
         public static RoofConfiguration GetConfiguration() => _configuration;
 
-        public static async Task<bool> SaveConfiguration(RoofConfiguration? configuration)
+        public static Task<bool> SaveConfiguration(RoofConfiguration? configuration) =>
+            SaveConfigurationCore(configuration, HostManagementEnabled);
+
+        private static async Task<bool> SaveConfigurationCore(RoofConfiguration? configuration, bool manageHost)
         {
             try
             {
@@ -211,12 +221,20 @@ namespace Roof.Engine.Managers
                     return false;
                 }
 
-                //Compute hash
-                configuration.Sha256FileHash = ComputeConfigurationIntegrityHash(configuration);
+                // A runtime edit must not silently grant privileges on the next restart either.
+                var snapshot = new RoofConfiguration()
+                {
+                    ManageHost = manageHost,
+                    SchemaVersion = configuration.SchemaVersion,
+                    RoofIdentifier = configuration.RoofIdentifier,
+                    HasCompletedInitialSetup = configuration.HasCompletedInitialSetup,
+                    RegisteredClients = configuration.RegisteredClients
+                };
+                snapshot.Sha256FileHash = ComputeConfigurationIntegrityHash(snapshot);
 
                 //Serialise
                 string serialisedJsonConfig = JsonSerializer.Serialize(
-                    configuration,
+                    snapshot,
                     RoofConfigurationJSONContext.Default.RoofConfiguration
                 );
 
@@ -253,6 +271,7 @@ namespace Roof.Engine.Managers
                     if (File.Exists(temporaryPath))
                         File.Delete(temporaryPath);
                 }
+                configuration.Sha256FileHash = snapshot.Sha256FileHash;
                 _configuration = configuration;
                 _installationLoaded = true;
                 return true;
@@ -321,7 +340,8 @@ namespace Roof.Engine.Managers
                     return null;
                 }
                 
-                if (deserialisedConfig.ManageHost && KEY_ROOT != "/etc/Roof")
+                bool manageHost = deserialisedConfig.ManageHost;
+                if (manageHost && KEY_ROOT != "/etc/Roof")
                     throw new InvalidDataException("Managed installations require the appliance key store.");
 
                 if (deserialisedConfig.SchemaVersion < CURRENT_CONFIG_FILE_SCHEMA_VERSION)
@@ -331,10 +351,11 @@ namespace Roof.Engine.Managers
                     deserialisedConfig.SchemaVersion = CURRENT_CONFIG_FILE_SCHEMA_VERSION;
 
                     // After migration, persist upgraded file
-                    if (!await SaveConfiguration(deserialisedConfig))
+                    if (!await SaveConfigurationCore(deserialisedConfig, manageHost))
                         return null;
                 }
                 
+                HostManagementEnabled = manageHost;
                 _configuration = deserialisedConfig;
                 _installationLoaded = true;
                 return _configuration;

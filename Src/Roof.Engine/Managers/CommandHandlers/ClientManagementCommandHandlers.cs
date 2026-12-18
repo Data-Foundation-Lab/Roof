@@ -61,6 +61,12 @@ namespace Roof.Engine.Managers.CommandHandlers
         
         public static async Task RotateRootPasswordHandler(RoofClient client, List<string> args)
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+            {
+                await ClientManager.RejectHostCommand(client, "ROTATE_ROOTPASSWORD");
+                return;
+            }
+
             try
             {
                 Logger.LogToFile("[ClientManagementCommandHandlers] - RotateRootPasswordHandler(): Root password rotation was requested. Rotating root password...");
@@ -107,6 +113,12 @@ namespace Roof.Engine.Managers.CommandHandlers
         
         public static async Task RotateClientPasswordHandler(RoofClient client, List<string> args)
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+            {
+                await ClientManager.RejectHostCommand(client, "ROTATE_CLIENTPASSWORD");
+                return;
+            }
+
             try
             {
                 Logger.LogToFile("[ClientManagementCommandHandlers] - RotateClientPasswordHandler(): Client password rotation was requested. Rotating client password...");
@@ -204,6 +216,12 @@ namespace Roof.Engine.Managers.CommandHandlers
         
         public static async Task CreateUserHandler(RoofClient client, List<string> args)
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+            {
+                await ClientManager.RejectHostCommand(client, "CREATE_ROOF_USER");
+                return;
+            }
+
             try
             {
                 Logger.LogToFile("[ClientManagementCommandHandlers] - CreateUserHandler(): User creation was requested. Creating user...");
@@ -387,6 +405,12 @@ namespace Roof.Engine.Managers.CommandHandlers
         
         public static async Task GetWifiListHandler(RoofClient client, List<string> args)
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+            {
+                await ClientManager.RejectHostCommand(client, "GET_WIFI_LIST");
+                return;
+            }
+
             try
             {
                 Logger.LogToFile("[ClientManagementCommandHandlers]: Wifi list was requested. Processing wifi list....");
@@ -445,6 +469,12 @@ namespace Roof.Engine.Managers.CommandHandlers
         
         public static async Task ConnectToWifiHandler(RoofClient client, List<string> args)
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+            {
+                await ClientManager.RejectHostCommand(client, "CONNECT_TO_WIFI");
+                return;
+            }
+
             try
             {
                 Logger.LogToFile("[ClientManagementCommandHandlers]: Wifi connection was requested. Attempting to connect...");
@@ -624,6 +654,12 @@ namespace Roof.Engine.Managers.CommandHandlers
         
         public static async Task GetCurrentWifiHandler(RoofClient client, List<string> args)
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+            {
+                await ClientManager.RejectHostCommand(client, "GET_CURRENT_WIFI");
+                return;
+            }
+
             try
             {
                 Logger.LogToFile("[ClientManagementCommandHandlers]: Current wifi connection was requested. Processing...");
@@ -689,6 +725,12 @@ namespace Roof.Engine.Managers.CommandHandlers
 
         public static async Task ForgetCurrentWifiHandler(RoofClient client, List<string> args)
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+            {
+                await ClientManager.RejectHostCommand(client, "FORGET_CURRENT_WIFI");
+                return;
+            }
+
             try
             {
                 Logger.LogToFile("[ClientManagementCommandHandlers]: Forget current wifi was requested. Processing...");
@@ -766,6 +808,12 @@ namespace Roof.Engine.Managers.CommandHandlers
         
         public static async Task RestartRoofHandler(RoofClient client, List<string> args)
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+            {
+                await ClientManager.RejectHostCommand(client, "RESTART_ROOF");
+                return;
+            }
+
             try
             {
                 Logger.LogToFile("[ClientManagementCommandHandlers] - RestartRoofHandler(): Roof restart was requested. Restarting...");

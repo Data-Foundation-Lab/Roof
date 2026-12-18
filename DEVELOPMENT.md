@@ -345,7 +345,7 @@ Host provisioning in this table requires `ManageHost=true`. Automatic update che
 
 All four configurations start the PathFinder client once engine initialisation reaches service startup. With the original WSS address configured, it automatically connects or retries against the shared hosted relay and announces the Roof identifier. The public source uses a non-URL placeholder for both the relay address and the release server base address. Relay connection attempts and release metadata requests therefore fail until valid addresses are supplied in source. Local networking and host provisioning can still run. For startup update checks or managed AP decisions, the engine probes internet reachability with ICMP to `8.8.8.8`, independently of the two placeholders.
 
-The current updater hardcodes `LINUX_ARM64` downloads and hashes on all Linux architectures and relaunches through `sudo -n` in IA, BETA and RELEASE. These remain limitations for generic x64 and unprivileged operation; `ManageHost=false` does not disable updates.
+The current updater hardcodes `LINUX_ARM64` downloads and hashes on all Linux architectures and requires architecture-aware selection for x64. In IA, BETA and RELEASE, managed installations relaunch through `sudo -n` and independent installations relaunch as the current user.
 
 The updater reads channel metadata and can replace and restart the engine executable. It checks the downloaded binary against a SHA-256 hash supplied by the same release service. The release server, its metadata and its upload credentials are therefore part of the trust boundary for deployments with updates enabled.
 
@@ -354,6 +354,20 @@ The standalone PathFinder listens for plain WebSocket connections on all IPv4 in
 ### 8.2 State and Authentication Across Builds
 
 `ManageHost` is part of the whole-file encrypted configuration and defaults to false. ConfigurationManager resolves the key before decrypting the setting and completes configuration loading before host checks. Existing configuration uses the working-directory key when present, otherwise the appliance key under `/etc/Roof/keys/`. Decryption or integrity failure blocks startup.
+
+The engine captures the validated setting once in `ConfigurationManager.HostManagementEnabled`. Use this decision for runtime integration checks. The mutable field remains part of the encrypted schema. Changing host mode requires provisioning the stopped installation and restarting it.
+
+| Entry point | Host operations |
+| --- | --- |
+| Program | OpenSSH package and SFTP setup, SSH restart, systemd unit creation and activation |
+| ClientManager and ClientManagementCommandHandlers | Authenticated host commands, Linux accounts and passwords, group membership, home ownership, Wi-Fi, sync and reboot requests |
+| ClientFileSystemManager | Legacy home migration, shared group, ACL package and permissions, SSH Match block |
+| ConfigurationManager | Managed key ownership and permissions |
+| ClientManagerService and SetupAPManager | Periodic AP checks, NetworkManager, radio and interface recovery |
+| SystemResourceManager and ShutdownManager | Linux service disabling and deferred reboot |
+| UpdateManager | Elevated relaunch after updates |
+
+`Shell.ExecuteAsync` denies arbitrary shell commands by default. Log compression has a separate fixed command. Guard direct file access and process launches at their entry points as well. Dispatch checks the matched command prefix and rejects host requests before opening the playground. The handlers also check the startup decision when called directly.
 
 With `ManageHost=false`, startup skips SSH/SFTP, group/ACL provisioning, legacy playground migration, systemd registration and AP setup. The periodic client timer still removes stale clients but skips AP checks. Host-management client commands are rejected. Native filesystem access uses the engine process identity and does not require a Linux username for each Roof client. With `ManageHost=true`, the filesystem manager retains client Linux-username validation and uses the appliance playground.
 

@@ -5,12 +5,25 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Roof.Common.Tools;
+using Roof.Engine.Managers;
 
 namespace Roof.Engine.Tools
 {
     internal class Shell
     {
-        public static async Task<string> ExecuteAsync(string command, int timeOut = 10)
+        public static Task<string> ExecuteAsync(string command, int timeOut = 10)
+        {
+            if (!ConfigurationManager.HostManagementEnabled)
+                return Task.FromResult("Error: Host management is disabled.");
+
+            return RunAsync(command, timeOut);
+        }
+
+        // Log rotation is local maintenance. Never accept a caller-supplied command here.
+        internal static Task<string> CompressLogAsync(string path) =>
+            RunAsync($"zstd -3 -q --rm -- {SafePath.ShellQuote(path)}", 10);
+
+        private static async Task<string> RunAsync(string command, int timeOut)
         {
             var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeOut));
             try

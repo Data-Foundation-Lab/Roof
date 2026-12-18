@@ -128,7 +128,7 @@ namespace Roof.Engine.Services
                     try
                     {
                         ClientManager.RemoveStaleClients();
-                        if (ConfigurationManager.GetConfiguration().ManageHost)
+                        if (ConfigurationManager.HostManagementEnabled)
                             await SetupAPManager.UpdateSetupAPRequirement();
                     }
                     catch (Exception ex)

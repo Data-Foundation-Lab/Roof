@@ -67,6 +67,7 @@ run_engine_test() {
         local output="$SRC_DIR/VM_PUBLISHED_ARTIFACTS/linux-x64"
         docker run "${options[@]}" --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /etc/Roof:uid=1654,gid=1654,mode=0700 \
+            --tmpfs /srv/roof:uid=1654,gid=1654,mode=0700 \
             -v "$output/Roof.Engine:/engine:ro" -v "$output/Roof.ClientTestConsole:/client:ro" \
             --entrypoint /bin/bash roof-runtime-amd64 /usr/local/bin/roof-vm --test
     elif [[ $arch == arm64 && $action == run-engine-full ]]; then

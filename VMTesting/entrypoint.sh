@@ -56,14 +56,25 @@ verify_engine_log() {
 
 run_engine() {
     local expected_mode=${1:-False} identity
-    "$engine" >/tmp/roof.log 2>&1 &
+    if [[ $expected_mode == False ]]; then
+        # Catch even unsuccessful probes when administrative binaries are absent.
+        printf '%s\n' 'echo unexpected >>/tmp/roof-shell-attempts' 'exit 1' >/tmp/roof-no-shell
+        BASH_ENV=/tmp/roof-no-shell "$engine" >/tmp/roof.log 2>&1 &
+    else
+        "$engine" >/tmp/roof.log 2>&1 &
+    fi
     pid=$!
     timeout 90 "$console" --test
+    if [[ $expected_mode == False && -d keys.saved ]]; then
+        # Cross the 15-second AP monitoring tick during the appliance-key run.
+        sleep 16
+    fi
     kill -TERM "$pid"
     timeout 65 tail --pid="$pid" -f /dev/null || fail "Shutdown exceeded 65 seconds."
     wait "$pid" || fail "Engine exited with status $?."
     pid=
 
+    [[ ! -e /tmp/roof-shell-attempts ]] || fail "Independent engine invoked Bash."
     verify_engine_log "$expected_mode"
     "$console" --test saved
     identity=$(cut -d' ' -f1 /tmp/roof-expected)
@@ -134,6 +145,8 @@ else
     if [[ -d keys.saved && ! -e keys ]]; then
         mv keys.saved keys
     fi
+    mkdir /srv/roof/playground
+    echo untouched >/srv/roof/playground/appliance-only
     run_engine
     before=$(key_digest keys)
     run_engine
@@ -144,5 +157,7 @@ else
     mv keys keys.saved
     run_engine
     [[ ! -e keys && $(key_digest /etc/Roof/keys) == "$before" ]] || fail "Appliance key fallback changed the keys."
+    [[ $(cat /srv/roof/playground/appliance-only) == untouched && ! -e /srv/roof/playground/docs ]] ||
+        fail "Independent storage used the appliance playground."
     echo "PASS independent restart and appliance key fallback"
 fi

@@ -62,7 +62,7 @@ namespace Roof.Engine
                 return false;
             }
           
-            Logger.LogToFile($"[Program]: ManageHost={ConfigurationManager.GetConfiguration().ManageHost}");
+            Logger.LogToFile($"[Program]: ManageHost={ConfigurationManager.HostManagementEnabled}");
             
             await PerformSystemChecks();
             ShutdownManager.Token.ThrowIfCancellationRequested();
@@ -70,7 +70,7 @@ namespace Roof.Engine
 //#if RELEASE ||  BETA || IA || DEBUG
 #if RELEASE ||  BETA || IA
             var conf = ConfigurationManager.GetConfiguration();
-            if (ConfigurationManager.GetConfiguration().ManageHost && !IsInternetAvailable())
+            if (ConfigurationManager.HostManagementEnabled && !IsInternetAvailable())
             {
                 if(!conf.HasCompletedInitialSetup)
                     Logger.LogToFile("Initial setup mode detected. Creating local setup AP network...");
@@ -103,7 +103,7 @@ namespace Roof.Engine
             }
 #endif
             
-            if (ConfigurationManager.GetConfiguration().ManageHost)
+            if (ConfigurationManager.HostManagementEnabled)
             {
                 // Existing appliance installations may have per-user playgrounds.
                 if (ConfigurationManager.GetConfiguration().RegisteredClients.Values.Any(c => !string.IsNullOrEmpty(c.OSSystemUsername)))
@@ -162,7 +162,7 @@ namespace Roof.Engine
                 Logger.LogToFile("Internet connection is not available. Skipping update check. Checking for local clients...");
             }
 #endif
-            if (!ConfigurationManager.GetConfiguration().ManageHost)
+            if (!ConfigurationManager.HostManagementEnabled)
                 return;
 
             ShutdownManager.Token.ThrowIfCancellationRequested();
@@ -177,6 +177,9 @@ namespace Roof.Engine
 
         private static async Task EnsureSftpServerIsConfigured()
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+                return;
+
             var openSSHCheckRes = await Shell.ExecuteAsync($"dpkg -L openssh-server | grep bin/");
             if (!string.IsNullOrEmpty(openSSHCheckRes))
             {
@@ -191,6 +194,9 @@ namespace Roof.Engine
 
         private static async Task CheckAndConfigureSshService()
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+                return;
+
             var sshStatusRes = await Shell.ExecuteAsync($"systemctl is-active ssh");
             if (sshStatusRes == "active")
             {
@@ -206,6 +212,9 @@ namespace Roof.Engine
 
         private static async Task EnsureSftpConfiguration()
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+                return;
+
             const string sshdConfigFile = "/etc/ssh/sshd_config"; //local const
             const string SftpSubsystemEntry = "Subsystem sftp /usr/lib/openssh/sftp-server"; //local const
 
@@ -236,6 +245,9 @@ namespace Roof.Engine
 
         private static async Task InstallOpenSSHServer()
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+                return;
+
             var openSSHInstallRes = await Shell.ExecuteAsync($"apt-get install openssh-server -y", 30);
             Logger.LogToFile(openSSHInstallRes);
 
@@ -254,6 +266,9 @@ namespace Roof.Engine
 
         private static async Task EnsureServiceIsActiveAndEnabled(string serviceName)
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+                return;
+
             string isActiveRes = await Shell.ExecuteAsync($"systemctl is-active {serviceName}");
             if (isActiveRes == "active")
             {
@@ -270,6 +285,9 @@ namespace Roof.Engine
 
         private static async Task CreateStartupService()
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+                return;
+
             const string UNIT = "roofenginestartup.service";
             string path = STARTUP_SERVICE_FILE_PATH;
             Logger.LogToFile(File.Exists(path) ? "Startup system service exists." : "Creating startup system service...");

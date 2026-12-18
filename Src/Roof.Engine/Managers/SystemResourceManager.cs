@@ -17,8 +17,11 @@ namespace Roof.Engine.Managers
 
         private static DateTime _lastRotatedLogFileTime = DateTime.UtcNow;
 
-        public static async void DisableLinuxServices()
+        public static async Task DisableLinuxServices()
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+                return;
+
             foreach (var service in _linuxServicesToDisable)
             {
                 Logger.LogToFile($"[SystemResourceManager]: Disabling {service}...");
@@ -82,7 +85,7 @@ namespace Roof.Engine.Managers
                     //This now will be logged in the new rotated log file.
                     Logger.LogToFile("[SystemResourceManager]: Compressing old log file...");
                     
-                    string zstdCompressionResult = await Shell.ExecuteAsync($"zstd -3 -q --rm -- {SafePath.ShellQuote(oldLogFilePath)}");
+                    string zstdCompressionResult = await Shell.CompressLogAsync(oldLogFilePath);
                     if (!string.IsNullOrEmpty(zstdCompressionResult))
                         Logger.LogToFile($"[SystemResourceManager]: Failed to compress old log file. NativeResult: {zstdCompressionResult}", LogSeverity.Danger);
                     else

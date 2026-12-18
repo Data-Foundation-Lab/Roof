@@ -182,7 +182,8 @@ namespace Roof.Engine.Managers
 #if DEBUG
                     ReplaceAndExec(newExecutable, targetExecutable);
 #elif RELEASE || BETA || IA
-                    string command = $"(sleep 2; printf '%s  %s\\n' {SafePath.ShellQuote(expectedHash)} {SafePath.ShellQuote(newExecutable)} | sha256sum -c --status && chmod 755 -- {SafePath.ShellQuote(newExecutable)} && mv -- {SafePath.ShellQuote(newExecutable)} {SafePath.ShellQuote(targetExecutable)} && sudo -n -- {SafePath.ShellQuote(targetExecutable)} >/dev/null 2>&1 &) &";
+                    string elevation = ConfigurationManager.HostManagementEnabled ? "sudo -n -- " : "";
+                    string command = $"(sleep 2; printf '%s  %s\\n' {SafePath.ShellQuote(expectedHash)} {SafePath.ShellQuote(newExecutable)} | sha256sum -c --status && chmod 755 -- {SafePath.ShellQuote(newExecutable)} && mv -- {SafePath.ShellQuote(newExecutable)} {SafePath.ShellQuote(targetExecutable)} && {elevation}{SafePath.ShellQuote(targetExecutable)} >/dev/null 2>&1 &) &";
                     var startInfo = new ProcessStartInfo("/bin/bash") { UseShellExecute = false };
                     startInfo.ArgumentList.Add("-c");
                     startInfo.ArgumentList.Add(command);

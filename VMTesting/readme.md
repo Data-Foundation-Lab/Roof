@@ -270,13 +270,17 @@ Existing installs use the local configuration key first and fall back to /etc/Ro
 
 By source inspection, missing ManageHost defaults to false. For schema versions below 3 the integrity input is the parsed original object with Sha256FileHash removed and indentation reapplied. Versions below 2 migrate inline NetworkEncryptionKey and NetworkEncryptionIV or validate existing client files. The accepted installation is saved as schema 3. These migrations are outside the current checks.
 
+### Independent boundary checks
+
+The Linux test wrapper sets `BASH_ENV` for independent engine runs to detect attempted Bash commands even when host tools are missing. It checks all eight disabled responses before CONNECT, including on restart with accessible appliance keys. A writable appliance playground stays separate from native storage. The fallback run spans the 15-second AP monitoring interval.
+
 ### Local client behaviour
 
 UDP 6969 replies to ROOF_PRESENCE_BEAM with ROOF_PRESENCE_BEAM_ALIVE. TCP 8671 frames use a four-byte big-endian payload length. Data starts with `MTCP_DATA:` and heartbeats are `MTCP_HEARTBEAT`. Requests carry ClientID and Requests. Replies carry Status and Responses.
 
 1. Send plaintext `TCP INFO REQUEST` with client ID `0123456789abcdef0123456789abcdef`. The successful response contains TCP_ENCRYPTION_INFO, the same ID, Base64 key and Base64 IV.
 2. Encrypt `REGISTER REQUEST` using the issued material. Expect `RFCLIENT 0123456789abcdef0123456789abcdef REGISTER SUCCESS`. The matching key is saved, setup becomes complete and AccessCount starts at 1.
-3. A wrong key or a mismatched ID produces no command reply. The logs distinguish decryption failure from an invalid command packet. The next valid GET_ROOFID returns the installation identity even before CONNECT. A successful CONNECT returns only CONNECT_COMMAND_RESULT and increments the count. Shutdown persists it.
+3. A wrong key or a mismatched ID produces no command reply. The logs distinguish decryption failure from an invalid command packet. A valid GET_ROOFID returns the installation identity even before CONNECT. A successful CONNECT returns only CONNECT_COMMAND_RESULT and increments the count. Shutdown persists it.
 4. Reopen TCP after process restart and use the same key without enrolment. Retrieve the same file.
 
 Independent mode rejects each of the following authenticated requests with the correct argument count. The exact response has Status false and two response strings. The first is in the table. The second is always `Host management is disabled.` including punctuation.
@@ -386,5 +390,5 @@ The following limitations are separate from the success criteria above.
 - Local enrolment sends the new key and IV in plaintext. The existing codec reuses stored IVs, and the configuration digest is unkeyed. Debug logging can include packets. Restrict all testing to isolated synthetic data.
 - Independent storage is shared under the process account. A registered ID does not imply per-client filesystem isolation. New native managed files receive execute bits. An existing ordinary text file can have different modes after provisioning.
 - A command encrypted with a matching registered key can succeed before CONNECT. The tests record GET_ROOFID in that order. Do not assume a separate challenge is enforced.
-- Security and device checks are logging stubs. Public PathFinder and release endpoints are placeholders. The updater still selects ARM64 artifacts and invokes sudo for relaunch in non-Debug builds, including independent mode.
+- Security and device checks are logging stubs. Public PathFinder and release endpoints are placeholders. The updater still selects ARM64 artifacts. Elevated relaunch is restricted to managed installations.
 - An unprivileged process cannot normally read root-owned 0700 appliance keys. The x64 test gives the app user access to a temporary copy of the synthetic store. It tests lookup and persistence. It supplies no migration or production permission policy.

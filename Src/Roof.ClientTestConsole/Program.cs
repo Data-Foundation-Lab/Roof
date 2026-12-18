@@ -198,8 +198,8 @@ namespace Roof.ClientTestConsole
             string roofID = configuration["RoofIdentifier"]!.GetValue<string>();
             int count = configuration["RegisteredClients"]![CLIENT_ID]!["AccessCount"]!.GetValue<int>();
             bool manageHost = configuration["ManageHost"]!.GetValue<bool>();
-            Check($"{roofID} {count}" == File.ReadAllText(EXPECTED_STATE_PATH),
-                $"Shutdown saved an unexpected installation ID or access count. Saved count was {count}.");
+            Check($"{roofID} {count} {manageHost}" == File.ReadAllText(EXPECTED_STATE_PATH),
+                $"Shutdown changed the installation ID, access count or host mode unexpectedly. Saved count was {count}.");
             Logger.Log($"PASS {roofID} ManageHost={manageHost} saved count={count}");
         }
 
@@ -261,13 +261,11 @@ namespace Roof.ClientTestConsole
                     await RegisterClient();
                 }
 
-                await AuthenticateClient(roofID);
-                if (!manageHost)
-                    await VerifyHostCommandRejections();
+                await AuthenticateClient(roofID, manageHost);
 
                 await TestStorage(manageHost, client != null);
                 int accessCount = client?["AccessCount"]?.GetValue<int>() ?? 1;
-                File.WriteAllText(EXPECTED_STATE_PATH, $"{roofID} {accessCount + 1}");
+                File.WriteAllText(EXPECTED_STATE_PATH, $"{roofID} {accessCount + 1} {manageHost}");
             }
             finally
             {
@@ -313,9 +311,9 @@ namespace Roof.ClientTestConsole
                 "The saved client key or IV differs from the enrolment response.");
         }
 
-        private async Task AuthenticateClient(string roofID)
+        private async Task AuthenticateClient(string roofID, bool manageHost)
         {
-            // Neither invalid request should produce a reply before GET_ROOFID.
+            // Neither invalid request should produce a reply before the first valid command.
             var (key, iv) = ReadKey(CLIENT_ID);
             EntryPoint.SetEncryptionInfo(Convert.ToBase64String(new byte[32]), iv);
             var sent = await EntryPoint.ExecuteRoofCommand(CreateRequest("CONNECT"));
@@ -326,6 +324,10 @@ namespace Roof.ClientTestConsole
             wrongClient.ClientID = "fedcba9876543210fedcba9876543210";
             sent = await EntryPoint.ExecuteRoofCommand(wrongClient);
             Check(sent.Status, "Failed to send the mismatched client ID.");
+
+            // Reject host requests even before CONNECT initialises client storage.
+            if (!manageHost)
+                await VerifyHostCommandRejections();
 
             var response = await ExecuteCommand("GET_ROOFID");
             Check(response is [_, var id] && id == roofID, "GET_ROOFID returned a different installation ID.");
@@ -344,7 +346,7 @@ namespace Roof.ClientTestConsole
             var sent = await EntryPoint.ExecuteRoofCommand(CreateRequest([command, .. arguments]));
             Check(sent.Status, $"Failed to send {command}.");
             var reply = await ReceiveResponse(command);
-            Check(reply.Responses is [var result, ..] && result == command + "_COMMAND_RESULT",
+            Check(reply.Responses is [var result, ..] && result == command.ToUpperInvariant() + "_COMMAND_RESULT",
                 $"Expected {command}_COMMAND_RESULT as the first response.");
             return reply;
         }
@@ -353,7 +355,7 @@ namespace Roof.ClientTestConsole
         {
             string[] commands =
             [
-                "ROTATE_ROOTPASSWORD", "ROTATE_CLIENTPASSWORD", "GET_WIFI_LIST", "GET_CURRENT_WIFI",
+                "get_wifi_list", "ROTATE_ROOTPASSWORD", "ROTATE_CLIENTPASSWORD", "GET_WIFI_LIST", "GET_CURRENT_WIFI",
                 "FORGET_CURRENT_WIFI", "RESTART_ROOF", "CREATE_ROOF_USER", "CONNECT_TO_WIFI"
             ];
 

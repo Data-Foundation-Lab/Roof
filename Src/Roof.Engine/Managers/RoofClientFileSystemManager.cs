@@ -29,7 +29,7 @@ namespace Roof.Engine.Managers
         private static readonly Dictionary<string, RoofFileData?> _loadedTopLevelFiles = new Dictionary<string, RoofFileData?>();
         private static readonly Dictionary<string, RoofFileData?> _loadedSubFiles = new Dictionary<string, RoofFileData?>();
 
-        public static string PlaygroundPath => ConfigurationManager.GetConfiguration().ManageHost ? "/srv/roof/playground"
+        public static string PlaygroundPath => ConfigurationManager.HostManagementEnabled ? "/srv/roof/playground"
             : SafePath.CanonicalizeUnder(Path.Combine(Directory.GetCurrentDirectory(), "playground"), Directory.GetCurrentDirectory());
 
         private const string SftpGroupSetupCommand =
@@ -54,7 +54,7 @@ namespace Roof.Engine.Managers
 
         public ClientFileSystemManager(string clientUsername)
         {
-            if (ConfigurationManager.GetConfiguration().ManageHost && !SecurityManager.IsValidUsername(clientUsername))
+            if (ConfigurationManager.HostManagementEnabled && !SecurityManager.IsValidUsername(clientUsername))
                 throw new ArgumentException("Invalid Linux username.");
 
             _basePath = PlaygroundPath;
@@ -73,7 +73,7 @@ namespace Roof.Engine.Managers
 
         private static async Task<bool> ApplyAppliancePermissions(string path, string mode)
         {
-            if (!ConfigurationManager.GetConfiguration().ManageHost)
+            if (!ConfigurationManager.HostManagementEnabled)
                 return true;
 
             var quotedPath = SafePath.ShellQuote(path);
@@ -86,6 +86,9 @@ namespace Roof.Engine.Managers
 
         public static async Task EnsureSharedPlayground()
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+                return;
+
             await _sharedPlaygroundSetupGate.WaitAsync();
             try
             {
@@ -163,6 +166,9 @@ namespace Roof.Engine.Managers
         // in EnsureSharedPlayground; new installations still require setfacl.
         public static void MigrateLegacyPlaygrounds()
         {
+            if (!ConfigurationManager.HostManagementEnabled)
+                return;
+
             var targetPath = SafePath.CanonicalizeUnder(PlaygroundPath, "/srv/roof");
             Directory.CreateDirectory(targetPath);
             var usernames = ConfigurationManager.GetConfiguration().RegisteredClients.Values
