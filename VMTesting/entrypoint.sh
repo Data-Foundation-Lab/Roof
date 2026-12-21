@@ -54,6 +54,115 @@ verify_engine_log() {
     grep -Fq 'The command packet was invalid' /tmp/roof.log || fail "Missing client ID rejection."
 }
 
+reject_contender() {
+    local result=0
+    timeout -k 2 10 "$engine" >/tmp/roof-contender.log 2>&1 || result=$?
+    [[ $result == 1 ]] && grep -Fq "Installation already owned by another process: $1." /tmp/roof-contender.log ||
+        fail "Expected ownership rejection for $1."
+    if grep -Fq '[Exception Info]' /tmp/roof-contender.log; then
+        fail "Lock contention was treated as an exception."
+    fi
+}
+
+installation_snapshot() {
+    find roof_config "$1" "$2" -printf '%p %i %m %T@\n' | sort
+    find roof_config "$1" "$2" -type f -exec sha256sum {} + | sort
+}
+
+verify_ownership() {
+    local keys=keys storage=playground directory before
+    [[ -d keys ]] || keys=/etc/Roof/keys
+    [[ $1 == False ]] || storage=/srv/roof/playground
+    before=$(installation_snapshot "$keys" "$storage")
+    reject_contender /roof
+    for directory in roof_config "$keys" "$storage"; do
+        local result=0
+        flock -n -E 75 "$directory" true || result=$?
+        [[ $result == 75 ]] || fail "Expected a busy ownership lock for $directory."
+    done
+    if [[ $keys == /etc/Roof/keys ]]; then
+        # A different working directory must still contend for appliance keys.
+        (cd "$(mktemp -d)" && cp -r /roof/roof_config . && reject_contender "$keys")
+    fi
+    [[ $(installation_snapshot "$keys" "$storage") == "$before" ]] || fail "Contender modified installation state."
+}
+
+verify_ownership_lifecycle() (
+    # Use only disposable copies for failure injection and forced termination.
+    cd "$(mktemp -d)"
+    exec 9<.
+    flock -n 9
+    reject_contender "$PWD"
+    [[ ! -e roof_config && ! -e keys && ! -e playground ]] || fail "Contender created installation state."
+    exec 9<&-
+
+    # An unexpected path error must be logged and block startup before any write.
+    (
+        cd "$(mktemp -d)"
+        mkdir target
+        ln -s target roof_config
+        local status=0
+        timeout -k 2 10 "$engine" >failed.log 2>&1 || status=$?
+        [[ $status == 1 && ! -e target/config.json && ! -e keys && ! -e playground ]] ||
+            fail "Unsafe configuration path did not block startup."
+        grep -Fq 'Symbolic links are not permitted' Logs/*.log || fail "Missing path error diagnostic."
+    )
+
+    cp -r /roof/roof_config /roof/keys .
+    mkdir playground
+    local directory writer attempt result=0
+    for directory in roof_config keys playground; do
+        exec 9<"$directory"
+        flock -n 9
+        reject_contender "$PWD/$directory"
+        exec 9<&-
+    done
+
+    mv roof_config/config.json saved
+    echo corrupt >roof_config/config.json
+    timeout -k 2 10 "$engine" >failed.log 2>&1 || result=$?
+    [[ $result == 1 && $(cat roof_config/config.json) == corrupt ]] || fail "Bad configuration was accepted or replaced."
+    mv saved roof_config/config.json
+
+    # Block a real request in its client key read. Hold the final save open too
+    # so that ownership can be checked after the bounded client drain times out.
+    local client_key=keys/0123456789abcdef0123456789abcdef.key
+    mv "$client_key" saved-client-key
+    mkfifo "$client_key"
+    "$engine" >owner.log 2>&1 &
+    pid=$!
+    trap 'kill -KILL "$pid" 2>/dev/null || true' EXIT
+    timeout 15 grep -m1 'Listening for local TCP clients' < <(tail -n +1 -F --pid="$pid" owner.log) >/dev/null ||
+        fail "Engine failed to restart after failed bootstrap."
+    mv keys/roof_config.key saved-config-key
+    mkfifo keys/roof_config.key
+    exec 7<>/dev/tcp/127.0.0.1/8671
+    # An 11-byte ManagedTCP frame triggers client key lookup before decryption.
+    printf '\0\0\0\013MTCP_DATA:x' >&7
+    # Opening the write end succeeds only once the engine opens the read end.
+    (exec 8>"$client_key"; touch reading; exec sleep 60) &
+    writer=$!
+    trap 'kill -KILL "$pid" "$writer" 2>/dev/null || true' EXIT
+    for attempt in {1..100}; do
+        [[ ! -e reading ]] || break
+        sleep .05
+    done
+    [[ -e reading ]] || fail "Client request did not start."
+    kill -TERM "$pid"
+    reject_contender "$PWD"
+    timeout 30 grep -m1 'Failed to finish active client requests' < <(tail -n +1 -F --pid="$pid" owner.log) >/dev/null ||
+        fail "Client request did not outlive the shutdown timeout."
+    reject_contender "$PWD"
+    kill -KILL "$pid"
+    wait "$pid" 2>/dev/null || [[ $? == 137 ]]
+    kill "$writer" 2>/dev/null || true
+    trap - EXIT
+    for directory in . roof_config keys playground; do
+        flock -n "$directory" true || fail "Lock survived termination for $directory."
+    done
+    echo "PASS installation ownership, failed startup, shutdown timeout and SIGKILL"
+)
+
 run_engine() {
     local expected_mode=${1:-False} identity
     if [[ $expected_mode == False ]]; then
@@ -65,6 +174,7 @@ run_engine() {
     fi
     pid=$!
     timeout 90 "$console" --test
+    verify_ownership "$expected_mode"
     if [[ $expected_mode == False && -d keys.saved ]]; then
         # Cross the 15-second AP monitoring tick during the appliance-key run.
         sleep 16
@@ -148,6 +258,7 @@ else
     mkdir /srv/roof/playground
     echo untouched >/srv/roof/playground/appliance-only
     run_engine
+    verify_ownership_lifecycle
     before=$(key_digest keys)
     run_engine
     [[ $(key_digest keys) == "$before" ]] || fail "Local keys changed."

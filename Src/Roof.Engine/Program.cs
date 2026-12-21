@@ -64,6 +64,9 @@ namespace Roof.Engine
           
             Logger.LogToFile($"[Program]: ManageHost={ConfigurationManager.HostManagementEnabled}");
             
+            if (ConfigurationManager.HostManagementEnabled && !ConfigurationManager.TryEnsureAppliancePlaygroundOwnership())
+                return false;
+
             await PerformSystemChecks();
             ShutdownManager.Token.ThrowIfCancellationRequested();
 
@@ -113,11 +116,6 @@ namespace Roof.Engine
                 string restartResult = await Shell.ExecuteAsync("sudo systemctl restart ssh");
                 if (!string.IsNullOrEmpty(restartResult))
                     throw new IOException("Failed to restart SSH: " + restartResult);
-            }
-            else
-            {
-                Directory.CreateDirectory(ClientFileSystemManager.PlaygroundPath,
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
 
             ShutdownManager.Token.ThrowIfCancellationRequested();

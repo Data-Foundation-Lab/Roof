@@ -163,10 +163,6 @@ namespace Roof.Engine.Managers
             {
                 if (OperatingSystem.IsLinux())
                 {
-                    // On Linux the currently running binary is locked.
-                    // Use a bash command to wait for a moment (allowing the current process to exit),
-                    // then set permissions, move the new binary into place, and launch it.
-                    
                     if (!SecurityManager.IsValidFilename($"Roof.Engine_{latestVer}"))
                     {
                         Logger.LogToFile("[UpdateManager]: Rejected invalid update filename.", LogSeverity.Danger);
@@ -183,7 +179,9 @@ namespace Roof.Engine.Managers
                     ReplaceAndExec(newExecutable, targetExecutable);
 #elif RELEASE || BETA || IA
                     string elevation = ConfigurationManager.HostManagementEnabled ? "sudo -n -- " : "";
-                    string command = $"(sleep 2; printf '%s  %s\\n' {SafePath.ShellQuote(expectedHash)} {SafePath.ShellQuote(newExecutable)} | sha256sum -c --status && chmod 755 -- {SafePath.ShellQuote(newExecutable)} && mv -- {SafePath.ShellQuote(newExecutable)} {SafePath.ShellQuote(targetExecutable)} && {elevation}{SafePath.ShellQuote(targetExecutable)} >/dev/null 2>&1 &) &";
+                    // Shutdown can outlast a fixed delay. The replacement must acquire
+                    // ownership itself after this process has exited.
+                    string command = $"(while kill -0 {Environment.ProcessId} 2>/dev/null; do sleep 1; done; printf '%s  %s\\n' {SafePath.ShellQuote(expectedHash)} {SafePath.ShellQuote(newExecutable)} | sha256sum -c --status && chmod 755 -- {SafePath.ShellQuote(newExecutable)} && mv -- {SafePath.ShellQuote(newExecutable)} {SafePath.ShellQuote(targetExecutable)} && {elevation}{SafePath.ShellQuote(targetExecutable)} >/dev/null 2>&1 &) &";
                     var startInfo = new ProcessStartInfo("/bin/bash") { UseShellExecute = false };
                     startInfo.ArgumentList.Add("-c");
                     startInfo.ArgumentList.Add(command);

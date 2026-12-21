@@ -1,4 +1,6 @@
-﻿using System.Text.Json.Serialization;
+﻿using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Roof.Engine.Tools;
@@ -49,12 +51,14 @@ namespace Roof.Engine.Managers
 
         private const UnixFileMode PRIVATE_FILE_FILE_MODE = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         private const UnixFileMode PRIVATE_DIRECTORY_FILE_MODE = PRIVATE_FILE_FILE_MODE | UnixFileMode.UserExecute;
-        private static string KEY_ROOT = Directory.GetCurrentDirectory();
-        private static string KeyDirectory => SafePath.CanonicalizeUnder(Path.Combine(KEY_ROOT, "keys"), KEY_ROOT);
+
+        internal static string InstallationRoot { get; } = Directory.GetCurrentDirectory();
+        private static string _keyRoot = InstallationRoot;
+        private static string KeyDirectory => SafePath.CanonicalizeUnder(Path.Combine(_keyRoot, "keys"), _keyRoot);
         private static string _configurationEncryptionKeyFilePath =>
             SafePath.CanonicalizeUnder(Path.Combine(KeyDirectory, "roof_config.key"), KeyDirectory);
-        private static string _configurationFileDirectory = $"{Directory.GetCurrentDirectory()}/roof_config/";
-        private static string _configurationFilePath = _configurationFileDirectory + "config.json";
+        private static readonly string _configurationFileDirectory = Path.Combine(InstallationRoot, "roof_config");
+        private static readonly string _configurationFilePath = Path.Combine(_configurationFileDirectory, "config.json");
 
         internal static string ClientKeyPath(string clientID)
         {
@@ -69,8 +73,11 @@ namespace Roof.Engine.Managers
         private static readonly Lazy<Task<bool>> _bootstrap = new(InitializeCore);
         internal static bool HostManagementEnabled { get; private set; }
 
+        // Keep ownership until process exit. Shutdown can time out while client work is still running.
+        private static volatile InstallationOwnership? _installationOwnership;
+        internal static bool IsInstallationOwner => _installationOwnership != null;
+
         private static RoofConfiguration _configuration = new();
-        private static bool _installationLoaded;
 
         private static async Task WriteEncryptionKey(string path, string nek, string niv, bool overwrite)
         {
@@ -153,10 +160,14 @@ namespace Roof.Engine.Managers
                     return false;
             }
 
-            return await SaveRoofClientNetworkEncryptionKey(clientID, nek, niv);
+            return await SaveRoofClientNetworkEncryptionKeyCore(clientID, nek, niv);
         }
 
-        public static async Task<bool> SaveRoofClientNetworkEncryptionKey(string clientID, string nek, string niv)
+        public static Task<bool> SaveRoofClientNetworkEncryptionKey(string clientID, string nek, string niv) =>
+            IsInstallationOwner ? SaveRoofClientNetworkEncryptionKeyCore(clientID, nek, niv)
+                : Task.FromResult(BlockOperation("Saving a client key requires installation ownership."));
+
+        private static async Task<bool> SaveRoofClientNetworkEncryptionKeyCore(string clientID, string nek, string niv)
         {
             try
             {
@@ -174,42 +185,107 @@ namespace Roof.Engine.Managers
 
         private static async Task<bool> InitializeCore()
         {
+            var ownership = new InstallationOwnership();
             try
             {
+                if (!ownership.TryAcquire(InstallationRoot))
+                    return false;
+
+                SafePath.CanonicalizeUnder(_configurationFilePath, InstallationRoot);
                 Directory.CreateDirectory(_configurationFileDirectory);
+                if (!ownership.TryAcquire(_configurationFileDirectory))
+                    return false;
+
                 bool existing = File.Exists(_configurationFilePath);
-                KEY_ROOT = Directory.GetCurrentDirectory();
-                // For an existing installation locate its key before decrypting ManageHost.
+                if (existing && !File.Exists(_configurationEncryptionKeyFilePath))
+                    _keyRoot = "/etc/Roof";
+                if (!existing)
+                    Directory.CreateDirectory(KeyDirectory, PRIVATE_DIRECTORY_FILE_MODE);
+
+                // Even an unmanaged legacy configuration can use the appliance keys.
+                if (!ownership.TryAcquire(KeyDirectory))
+                    return false;
 
                 if (existing)
                 {
-                    if (!File.Exists(_configurationEncryptionKeyFilePath))
-                        KEY_ROOT = "/etc/Roof";
                     var contents = await File.ReadAllBytesAsync(_configurationFilePath);
-                    return await LoadConfiguration(contents) != null;
+                    if (await LoadConfiguration(contents, ownership) == null)
+                        return false;
+                }
+                else
+                {
+                    if (!TryAcquirePlaygroundOwnership(ownership, false))
+                        return false;
+                    if (!File.Exists(_configurationEncryptionKeyFilePath) && !await CreateConfigEncryptionKey())
+                        return false;
+                    if (!await CreateDefaultConfigurationFile())
+                        return false;
                 }
 
-                if (!File.Exists(_configurationEncryptionKeyFilePath) && !await CreateConfigEncryptionKey())
-                    return false;
-
-                return await CreateDefaultConfigurationFile();
+                _installationOwnership = ownership;
+                return true;
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
-                Logger.LogToFile($"[ConfigurationManager]: Exception occured while trying to initialize. Exception: {ex.Message}", LogSeverity.Danger);
+                Logger.LogExceptionToFile("[ConfigurationManager]: Initialisation failed.", ex);
+                return false;
+            }
+            finally
+            {
+                // Bootstrap awaits every write and starts no workers. Only this failure
+                // path can safely drop locks before process termination.
+                if (!IsInstallationOwner)
+                    ownership.Dispose();
+            }
+        }
+
+        private static bool TryAcquirePlaygroundOwnership(InstallationOwnership ownership, bool manageHost)
+        {
+            var path = ClientFileSystemManager.GetPlaygroundPath(manageHost);
+            if (!manageHost)
+                Directory.CreateDirectory(path, PRIVATE_DIRECTORY_FILE_MODE);
+
+            // The appliance key lock serializes first-time host provisioning. Never
+            // create host paths before bootstrap has granted host management.
+            return ownership.TryAcquire(path, allowMissing: manageHost);
+        }
+
+        internal static bool TryEnsureAppliancePlaygroundOwnership()
+        {
+            if (!HostManagementEnabled || _installationOwnership == null)
+                return BlockOperation("Appliance ownership required.");
+
+            try
+            {
+                var path = ClientFileSystemManager.PlaygroundPath;
+                Directory.CreateDirectory(path);
+                return _installationOwnership.TryAcquire(path);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogExceptionToFile("[ConfigurationManager]: Failed to secure the appliance playground.", ex);
                 return false;
             }
         }
 
+        private static bool BlockOperation(string reason)
+        {
+            string message = $"[ConfigurationManager]: {reason}";
+            Console.Error.WriteLine(message);
+            Logger.LogToFile(message, LogSeverity.Danger);
+            return false;
+        }
+
         internal static Task<bool> SaveLoadedConfiguration()
         {
-            return _installationLoaded ? SaveConfiguration(_configuration) : Task.FromResult(true);
+            return IsInstallationOwner ? SaveConfiguration(_configuration) : Task.FromResult(true);
         }
 
         public static RoofConfiguration GetConfiguration() => _configuration;
 
         public static Task<bool> SaveConfiguration(RoofConfiguration? configuration) =>
-            SaveConfigurationCore(configuration, HostManagementEnabled);
+            IsInstallationOwner ? SaveConfigurationCore(configuration, HostManagementEnabled)
+                : Task.FromResult(BlockOperation("Saving configuration requires installation ownership."));
 
         private static async Task<bool> SaveConfigurationCore(RoofConfiguration? configuration, bool manageHost)
         {
@@ -273,7 +349,6 @@ namespace Roof.Engine.Managers
                 }
                 configuration.Sha256FileHash = snapshot.Sha256FileHash;
                 _configuration = configuration;
-                _installationLoaded = true;
                 return true;
             }
             catch (Exception ex)
@@ -283,7 +358,7 @@ namespace Roof.Engine.Managers
             }
         }
 
-        private static async Task<RoofConfiguration?> LoadConfiguration(byte[] readEncryptedConfigFileContent)
+        private static async Task<RoofConfiguration?> LoadConfiguration(byte[] readEncryptedConfigFileContent, InstallationOwnership ownership)
         {
             try
             {
@@ -341,8 +416,14 @@ namespace Roof.Engine.Managers
                 }
                 
                 bool manageHost = deserialisedConfig.ManageHost;
-                if (manageHost && KEY_ROOT != "/etc/Roof")
-                    throw new InvalidDataException("Managed installations require the appliance key store.");
+                if (manageHost && _keyRoot != "/etc/Roof")
+                {
+                    BlockOperation("Managed installations require the appliance key store.");
+                    return null;
+                }
+
+                if (!TryAcquirePlaygroundOwnership(ownership, manageHost))
+                    return null;
 
                 if (deserialisedConfig.SchemaVersion < CURRENT_CONFIG_FILE_SCHEMA_VERSION)
                 {
@@ -357,12 +438,11 @@ namespace Roof.Engine.Managers
                 
                 HostManagementEnabled = manageHost;
                 _configuration = deserialisedConfig;
-                _installationLoaded = true;
                 return _configuration;
             }
             catch (Exception ex)
             {
-                Logger.LogToFile($"[ConfigurationManager] - LoadConfiguration(): Exception occurred while trying to load configuration. Exception: {ex.Message}", LogSeverity.Danger);
+                Logger.LogExceptionToFile("[ConfigurationManager]: Failed to load configuration.", ex);
                 return null;
             }
         }
@@ -382,7 +462,7 @@ namespace Roof.Engine.Managers
                     ///////////ENCRYPTED///////////
                 };
 
-                return await SaveConfiguration(defaultConfig);
+                return await SaveConfigurationCore(defaultConfig, false);
             }
             catch (Exception ex)
             {
@@ -437,7 +517,7 @@ namespace Roof.Engine.Managers
                             throw new IOException($"Invalid legacy encryption key for {clientId}.");
 
                         var keyContent = await File.ReadAllBytesAsync(ClientKeyPath(clientId));
-                        if (keyContent.Length != 48 || !await SaveRoofClientNetworkEncryptionKey(clientId,
+                        if (keyContent.Length != 48 || !await SaveRoofClientNetworkEncryptionKeyCore(clientId,
                                 Convert.ToBase64String(keyContent.Take(32).ToArray()),
                                 Convert.ToBase64String(keyContent.Skip(32).ToArray())))
                             throw new IOException($"Invalid encryption key for {clientId}.");
@@ -476,6 +556,64 @@ namespace Roof.Engine.Managers
 
             //Compute runtime hash
             return Security.SHA256.ComputeSha256Hash(canonicalJson);
+        }
+
+        // Lock stable directories, never files replaced by atomic saves or entries in client storage.
+        private sealed class InstallationOwnership : IDisposable
+        {
+            private const int O_CLOEXEC = 0x80000;
+            private const int LOCK_EX = 2;
+            private const int LOCK_NB = 4;
+            private const int ENOENT = 2;
+            private const int EWOULDBLOCK = 11;
+
+            private readonly Dictionary<string, SafeFileHandle> _directories = new();
+
+            [DllImport("libc", SetLastError = true)]
+            private static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+            [DllImport("libc", SetLastError = true)]
+            private static extern int flock(SafeFileHandle fd, int operation);
+
+            internal bool TryAcquire(string directory, bool allowMissing = false)
+            {
+                if (!OperatingSystem.IsLinux())
+                    return BlockOperation("Installation ownership requires Linux flock.");
+
+                var path = SafePath.CanonicalizeUnder(directory, directory);
+                if (_directories.ContainsKey(path))
+                    return true;
+
+                // The trailing /. requires a directory even on architectures with different O_DIRECTORY values.
+                int fd = open(Path.Combine(path, "."), O_CLOEXEC);
+                if (fd < 0)
+                {
+                    int error = Marshal.GetLastPInvokeError();
+                    if (allowMissing && error == ENOENT)
+                        return true;
+
+                    return BlockOperation($"Cannot open installation directory {path} (errno {error}).");
+                }
+
+                var handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+                if (flock(handle, LOCK_EX | LOCK_NB) != 0)
+                {
+                    int error = Marshal.GetLastPInvokeError();
+                    handle.Dispose();
+                    return BlockOperation(error == EWOULDBLOCK
+                        ? $"Installation already owned by another process: {path}."
+                        : $"Cannot lock installation directory {path} (errno {error}).");
+                }
+
+                _directories.Add(path, handle);
+                return true;
+            }
+
+            public void Dispose()
+            {
+                foreach (var handle in _directories.Values)
+                    handle.Dispose();
+            }
         }
     }
 }

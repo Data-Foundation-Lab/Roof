@@ -12,7 +12,7 @@ Roof is an open-source project developed by Data Foundation Lab (DFLab) to suppo
 
 The repository contains the following components:
 
-| Component       | Description                                               | License       |
+| Component       | Description                                               | Licence       |
 | --------------- | --------------------------------------------------------- | ------------- |
 | Roof.Engine     | Device-side software responsible for Roof node operations | GPL-3.0-only  |
 | Roof.PathFinder | Connectivity and relay service                            | AGPL-3.0-only |
@@ -117,7 +117,7 @@ At minimum:
 - Run relevant automated tests where available.
 - Check for unintended changes in behaviour.
 - Verify that no sensitive information has been introduced.
-- Confirm compliance with applicable project licenses.
+- Confirm compliance with applicable project licences.
 
 Platform-specific changes should be tested against their intended environments where practical.
 
@@ -193,7 +193,7 @@ Reviewers should evaluate changes against the following considerations.
 
 **Licensing**
 
-- Are new dependencies compatible with the applicable component licenses?
+- Are new dependencies compatible with the applicable component licences?
 - Are attribution and distribution obligations identified?
 - Does the change affect LGPL-covered components or their distribution requirements?
 
@@ -289,13 +289,13 @@ Where relevant, changes should preserve interoperability with previously support
 
 ## 7. Dependency and Licensing Management
 
-Each Roof component is subject to its designated open-source license.
+Each Roof component is subject to its designated open-source licence.
 
 Contributors must ensure new dependencies and incorporated code are compatible with the relevant component and its intended distribution model.
 
 New dependencies should be assessed for:
 
-- License compatibility.
+- Licence compatibility.
 - Maintenance and security status.
 - Runtime and platform requirements.
 - Transitive dependencies.
@@ -376,7 +376,17 @@ TCP `8671` and UDP `6969` retain their existing protocol. Service startup launch
 - All four builds use `roof_config/config.json` under the working directory. Unprivileged startup keeps keys and playground data in sibling directories. Managed installations share `/etc/Roof/keys/` across working directories. In managed mode, the Linux account, SFTP group, shared-storage and service namespaces are also host-wide.
 - The engine generates its configuration key and generates per-client AES-256 keys and IVs during registration. Key files contain raw key and IV bytes. The key directory uses mode `0700` and key files use `0600`. The running user owns newly created keys in unprivileged mode, and root owns managed keys. Keep keys, configuration, logs and storage from real installations out of development environments and release materials.
 - Compile flags select release channels and runtime branches. Authentication uses the installation identity, registration records and client key material across configurations. A build that opens an existing installation's state can recognise its clients and overwrite shared state. Client applications using Roof.Client supply the key and IV to the library, which keeps them in process memory. The caller is responsible for any persistent client credential storage.
-- Local enrollment depends on network isolation. The enrollment exchange gives an unregistered local client its key and IV over TCP, and the exchange can also enroll additional clients after initial setup. The relay path rejects enrollment.
+- Local enrolment depends on network isolation. The enrolment exchange gives an unregistered local client its key and IV over TCP, and the exchange can also enrol additional clients after initial setup. The relay path rejects enrolment.
+
+#### Installation ownership and regression checks
+
+See [deployment constraints](README.md#exclusive-engine-ownership-on-linux). In-process semaphores still serialise work inside one engine. A PID file can outlive its owner, and locking a config or key file loses protection when an atomic save replaces its inode. Linux directory `flock(LOCK_EX | LOCK_NB)` provides immediate contention detection without storing a token in the client-visible playground. The descriptors are close-on-exec so launched programs cannot keep an exited engine's locks alive.
+
+When a lock is busy or unavailable, the engine logs the reason and returns a failure result. Unexpected exceptions during initialisation are logged with their details and also block startup. Never continue with a protected write after an ownership failure.
+
+Bootstrap locks the working directory, configuration directory and selected key store before key creation or decryption. After validating the host decision it reserves the playground before migration. A missing managed playground is covered by the common appliance key lock until host access is granted and the directory can be created and locked. Bootstrap awaits its writes and disposes partial acquisitions on failure. Successful bootstrap retains the descriptors for the process lifetime, including later startup failures, final saves, reboot handling and bounded shutdown waits. A timeout does not establish that every writer has stopped. Avoid releasing locks in a service termination callback or a shutdown finally block.
+
+The existing [VMTesting regression workflow](VMTesting/readme.md#engine-regression-testing) checks ownership with the Debug engine and Roof.ClientTestConsole. Rebuild the runtime image after changing the test entrypoint. Repeat contention checks on deployment storage before relying on its lock semantics.
 
 ### 8.3 Privileged Development and Test Execution
 
@@ -384,7 +394,7 @@ For `ManageHost=true`, run the engine on disposable Linux ARM64 hardware or in a
 
 - Startup can install OpenSSH and ACL tooling through APT, edit `/etc/ssh/sshd_config`, restart SSH, create SFTP groups and shared storage under `/srv/roof/playground`, and migrate existing client storage. IA, BETA and RELEASE can install and enable `/etc/systemd/system/roofenginestartup.service` using the current executable and working directory. Keep the executable and its parent directories protected from unprivileged writes. The unit installer assumes a trusted temporary-file location and a binary path safe to embed in a shell command.
 - Client operations can create Linux accounts, change passwords, change ownership and permissions, modify Wi-Fi profiles and reboot the machine. Setup AP monitoring can create or remove `ap0`, modify the `RoofAP` NetworkManager profile and restart NetworkManager. It depends on `wlan0`, compatible hardware and the `nmcli`, `ip`, `iw` and `rfkill` tools. The setup AP is open. Keep it and the engine's local TCP 8671 and UDP 6969 traffic away from untrusted clients and production networks.
-- VMTesting Raspberry Pi runtime actions use privileged Docker containers and writable artifact mounts. These commands create a fixed `192.168.0.0/24` bridge and publish SSH and Roof ports without a loopback binding. The runtime recipe sets public test passwords for root and `roof`, enables root SSH login, grants `roof` passwordless sudo and configures console autologin. Treat the Docker host, guest and mounted files as a single test trust boundary. Use a disposable Docker VM with no production mounts, credentials or network access.
+- VMTesting Raspberry Pi runtime actions use privileged Docker containers and writable artefact mounts. These commands create a fixed `192.168.0.0/24` bridge and publish SSH and Roof ports without a loopback binding. The runtime recipe sets public test passwords for root and `roof`, enables root SSH login, grants `roof` passwordless sudo and configures console autologin. Treat the Docker host, guest and mounted files as a single test trust boundary. Use a disposable Docker VM with no production mounts, credentials or network access.
 
 Endpoint externalisation, a dedicated RT development PathFinder, environment-specific credential storage and authentication, and safer DEBUG defaults are follow-up development work.
 
@@ -397,10 +407,10 @@ Release activities should include:
 1. Reviewing the intended release scope.
 2. Confirming applicable build and test results.
 3. Reviewing compatibility and migration requirements.
-4. Verifying licenses and third-party attribution.
+4. Verifying licences and third-party attribution.
 5. Preparing release notes.
 6. Assigning the appropriate version and Git tag.
-7. Publishing approved release artifacts where applicable.
+7. Publishing approved release artefacts where applicable.
 
 Release versions should follow the project's documented versioning policy.
 

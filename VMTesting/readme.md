@@ -5,7 +5,7 @@ Both wrappers use Docker. Run the commands from `VMTesting/` with Docker configu
 | Target | Architecture argument | Runtime | Persistent state |
 | --- | --- | --- | --- |
 | Independent Linux x64 | Default, `amd64` or `x64` | Ordinary user, foreground engine, loopback ports | Docker volume `roof-engine-amd64` |
-| Raspberry Pi 5 environment | `arm64` | Privileged ARM64 Debian, optional systemd | Original engine artifact directory mounted at `/roof` |
+| Raspberry Pi 5 environment | `arm64` | Privileged ARM64 Debian, optional systemd | Original engine artefact directory mounted at `/roof` |
 
 ### Independent Linux x64
 
@@ -187,11 +187,13 @@ Exiting the `run-engine-full` interactive shell leaves its detached container ru
 docker stop roof-runtimeVM
 ```
 
-The wrapper uses `--rm`, so the stopped container is removed; mounted artifacts remain on the host.
+The wrapper uses `--rm`, so the stopped container is removed; mounted artefacts remain on the host.
 
 ## engine regression testing
 
 Use the existing Debug engine and Roof.ClientTestConsole builds. The optional `--test` flag runs the console against the engine on container loopback. The ordinary run commands are unchanged. Run from VMTesting. On Windows substitute `roof-vm.bat` for `./roof-vm.sh`.
+
+Both test workflows launch a second engine while the first owns the installation. They require exit code 1 and an ownership diagnostic, compare configuration, key and playground contents and metadata, and check the directory locks with Linux `flock`. With appliance keys, a contender in another working directory must also fail. The next boot checks release after SIGTERM. Rebuild the runtime image to include changes to `entrypoint.sh`.
 
 ### Linux x64
 
@@ -204,6 +206,8 @@ Use the existing Debug engine and Roof.ClientTestConsole builds. The optional `-
 ```
 
 The first run uses an empty `roof-test-amd64` volume. The engine generates the installation and the console registers a client and writes a file. The second boot reuses the installation. For the third boot the entrypoint copies the same keys to a temporary /etc/Roof/keys and moves the local directory aside. It restores the original keys on exit. Later runs reuse the same client and data. The ordinary roof-engine-amd64 volume is untouched.
+
+The x64 test also uses a disposable copy under `/tmp` for contention before first boot, failed configuration loading, and forced termination. Named pipes hold a client key read and the final configuration save open. A second engine must still be rejected after the client shutdown timeout. The test checks that SIGKILL releases every lock. These checks do not exercise network filesystems or other hosts.
 
 ### Raspberry Pi 5
 
@@ -264,7 +268,7 @@ A new installation generates a 32-digit lowercase GUID without separators. The f
 }
 ```
 
-The stored object's first property is Sha256FileHash, the lowercase SHA-256 hex digest of those UTF-8 bytes. Serialization excludes the null hash for hashing, restores the field, serializes again and encrypts. Client dictionary entries retain insertion order. Each value writes AccessCount followed by OSSystemUsername, including explicit nulls. The engine writes a temporary file and replaces the destination.
+The stored object's first property is Sha256FileHash, the lowercase SHA-256 hex digest of those UTF-8 bytes. Serialisation excludes the null hash for hashing, restores the field, serialises again and encrypts. Client dictionary entries retain insertion order. Each value writes AccessCount followed by OSSystemUsername, including explicit nulls. The engine writes a temporary file and replaces the destination.
 
 Existing installs use the local configuration key first and fall back to /etc/Roof/keys only when it is absent. The chosen directory also supplies client keys. A malformed local key shadows a valid appliance key. Missing keys, malformed keys, bad ciphertext or a hash mismatch block startup with exit 1 and leave the original config intact. Managed mode requires the appliance store. The independent restart also tests lookup with the same keys at the appliance path.
 
@@ -309,7 +313,7 @@ Home is shared between clients. HashedPath is lowercase xxHash64 over the UTF-8 
 | /srv/roof/playground/docs | a85fd4f5e1cf0770 |
 | /srv/roof/playground/docs/note.txt | 6418ec97df75010f |
 
-GET_BASE_DIRECTORY, GET_DIRECTORY and GET_FILE return serialized metadata. CREATE_DIRECTORY and CREATE_FILE return the new path hash. The client creates an empty file, overwrites it with `roof` and appends `!` using separate UPDATE_FILE calls with only the intended flag set. The result is five bytes. GET_FILE_DATA returns `cm9vZiE=` as the last response. COPY_DIRECTORY into a sibling followed by UPDATE_DIRECTORY to rename the sibling makes descendants accessible through their new hashes. DELETE_FILE removes the copied file and DELETE_DIRECTORY removes the remaining copied tree. The reference file in docs remains intact.
+GET_BASE_DIRECTORY, GET_DIRECTORY and GET_FILE return serialised metadata. CREATE_DIRECTORY and CREATE_FILE return the new path hash. The client creates an empty file, overwrites it with `roof` and appends `!` using separate UPDATE_FILE calls with only the intended flag set. The result is five bytes. GET_FILE_DATA returns `cm9vZiE=` as the last response. COPY_DIRECTORY into a sibling followed by UPDATE_DIRECTORY to rename the sibling makes descendants accessible through their new hashes. DELETE_FILE removes the copied file and DELETE_DIRECTORY removes the remaining copied tree. The reference file in docs remains intact.
 
 ### Managed host expectations
 
@@ -329,7 +333,7 @@ The Pi entrypoint verifies effective sshd settings, default ACLs and write acces
 
 Program registers cancellation handlers and loads configuration before security and device checks. Independent startup creates its local playground with 0700 on first use and skips host provisioning. Managed Debug checks OpenSSH, handles legacy storage, prepares the shared playground and restarts SSH.
 
-ServiceManager initializes ClientManagerService, PathFinderService, UpdateService and ResourceManagerService in that order. It starts separate background threads. Completion order can vary. Both listener responses are required. The local client timer removes stale clients every 15 seconds and checks AP requirements only in managed mode.
+ServiceManager initialises ClientManagerService, PathFinderService, UpdateService and ResourceManagerService in that order. It starts separate background threads. Completion order can vary. Both listener responses are required. The local client timer removes stale clients every 15 seconds and checks AP requirements only in managed mode.
 
 SIGTERM cancels the main loop. ShutdownManager enters shutdown once, stops Update, Resource, Client and PathFinder in that order, drains tracked client work, saves loaded configuration and flushes output. The checks require successful termination markers in order and exit 0. Ctrl+C uses the same cancellation path by inspection.
 
@@ -355,7 +359,7 @@ Source audit of Roof.Engine at `d10b053`. The engine executable references Roof.
 | SecurityManager.PeformSecurityAndIntegrityCheck and DeviceManager.PerformDeviceCheck | Program calls both before provisioning. The spelling of PeformSecurityAndIntegrityCheck matches the existing API |
 | SecurityManager validation helpers | ClientManagerService, ClientManager and ConfigurationManager validate IDs. ClientManagementCommandHandlers checks usernames, password and text inputs. ClientFileSystemManager and UpdateManager validate names. SafePath validates text |
 | UpdateManager.CheckForUpdate | Program startup and periodic UpdateService in IA, Beta and Release |
-| ReleaseServerIngressManager.GetLatestVersion, GetOfficialEngineHash, GetEngineDownloadInfo | UpdateManager obtains release metadata, hash and artifact location |
+| ReleaseServerIngressManager.GetLatestVersion, GetOfficialEngineHash, GetEngineDownloadInfo | UpdateManager obtains release metadata, hash and artefact location |
 
 No active external call site was found within the repository for ClientManager.GetOrAddConnectedClient, ClientManager.HasConnectedClient or ClientFileSystemManager.CurrentWorkingDirectory. Check symbol references again before removal.
 
@@ -390,5 +394,5 @@ The following limitations are separate from the success criteria above.
 - Local enrolment sends the new key and IV in plaintext. The existing codec reuses stored IVs, and the configuration digest is unkeyed. Debug logging can include packets. Restrict all testing to isolated synthetic data.
 - Independent storage is shared under the process account. A registered ID does not imply per-client filesystem isolation. New native managed files receive execute bits. An existing ordinary text file can have different modes after provisioning.
 - A command encrypted with a matching registered key can succeed before CONNECT. The tests record GET_ROOFID in that order. Do not assume a separate challenge is enforced.
-- Security and device checks are logging stubs. Public PathFinder and release endpoints are placeholders. The updater still selects ARM64 artifacts. Elevated relaunch is restricted to managed installations.
+- Security and device checks are logging stubs. Public PathFinder and release endpoints are placeholders. The updater still selects ARM64 artefacts. Elevated relaunch is restricted to managed installations.
 - An unprivileged process cannot normally read root-owned 0700 appliance keys. The x64 test gives the app user access to a temporary copy of the synthetic store. It tests lookup and persistence. It supplies no migration or production permission policy.

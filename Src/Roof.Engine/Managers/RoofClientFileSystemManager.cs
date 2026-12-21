@@ -29,8 +29,11 @@ namespace Roof.Engine.Managers
         private static readonly Dictionary<string, RoofFileData?> _loadedTopLevelFiles = new Dictionary<string, RoofFileData?>();
         private static readonly Dictionary<string, RoofFileData?> _loadedSubFiles = new Dictionary<string, RoofFileData?>();
 
-        public static string PlaygroundPath => ConfigurationManager.HostManagementEnabled ? "/srv/roof/playground"
-            : SafePath.CanonicalizeUnder(Path.Combine(Directory.GetCurrentDirectory(), "playground"), Directory.GetCurrentDirectory());
+        public static string PlaygroundPath => GetPlaygroundPath(ConfigurationManager.HostManagementEnabled);
+
+        internal static string GetPlaygroundPath(bool manageHost) => manageHost
+            ? SafePath.CanonicalizeUnder("/srv/roof/playground", "/srv/roof")
+            : SafePath.CanonicalizeUnder(Path.Combine(ConfigurationManager.InstallationRoot, "playground"), ConfigurationManager.InstallationRoot);
 
         private const string SftpGroupSetupCommand =
             "getent group roofsftpusers >/dev/null; status=$?; " +
@@ -47,22 +50,28 @@ namespace Roof.Engine.Managers
             "fi\n" +
             "command -v setfacl >/dev/null";
 
-        private readonly string _basePath;
-
-        private readonly string _currentWorkingDirectory;
-        public string CurrentWorkingDirectory => _currentWorkingDirectory;
+        private readonly string _basePath = string.Empty;
+        private readonly bool _hasPlaygroundAccess;
+        public string CurrentWorkingDirectory => _basePath;
 
         public ClientFileSystemManager(string clientUsername)
         {
+            // A manager created without ownership must remain blocked even if bootstrap later succeeds.
+            if (!ConfigurationManager.IsInstallationOwner)
+            {
+                Logger.LogToFile("[RoofClientFileSystemManager]: Playground access requires installation ownership.", LogSeverity.Danger);
+                return;
+            }
+
             if (ConfigurationManager.HostManagementEnabled && !SecurityManager.IsValidUsername(clientUsername))
                 throw new ArgumentException("Invalid Linux username.");
 
             _basePath = PlaygroundPath;
-            _currentWorkingDirectory = _basePath;
+            _hasPlaygroundAccess = true;
 
             try
             {
-                WithFileSystemLock(() => { if (_baseDirectory == null) LoadBaseDirectory(); return true; });
+                WithFileSystemLock(() => { if (_baseDirectory == null) LoadBaseDirectory(); return true; }, false);
             }
             catch (Exception ex) 
             {
@@ -218,36 +227,36 @@ namespace Roof.Engine.Managers
 
         // Public reads return detached snapshots: response serialization happens after the gate is released.
         public RoofDirectoryData? GetBaseDirectory() =>
-            WithFileSystemLock(() => SnapshotDirectory(_baseDirectory == null ? null : GetDirectoryCore(_baseDirectory.HashedPath)));
+            WithFileSystemLock(() => SnapshotDirectory(_baseDirectory == null ? null : GetDirectoryCore(_baseDirectory.HashedPath)), null);
 
         public RoofDirectoryData? GetDirectory(string hashedPath) =>
-            WithFileSystemLock(() => SnapshotDirectory(GetDirectoryCore(hashedPath)));
+            WithFileSystemLock(() => SnapshotDirectory(GetDirectoryCore(hashedPath)), null);
 
         public Task<RoofFileData?> GetFile(string hashedPath) =>
-            WithFileSystemLockAsync(() => Task.FromResult(SnapshotFile(GetFileCore(hashedPath))));
+            WithFileSystemLockAsync(() => Task.FromResult(SnapshotFile(GetFileCore(hashedPath))), null);
 
         public Task<bool> CreateDirectory(RoofDirectoryData dirData)
         {
             var request = SnapshotDirectory(dirData)!;
-            return WithFileSystemLockAsync(() => CreateDirectoryCore(request));
+            return WithFileSystemLockAsync(() => CreateDirectoryCore(request), false);
         }
 
         public bool UpdateDirectory(string updatingDirHashedPath, RoofDirectoryData updatedDirData)
         {
             var request = SnapshotDirectory(updatedDirData)!;
-            return WithFileSystemLock(() => UpdateDirectoryCore(updatingDirHashedPath, request));
+            return WithFileSystemLock(() => UpdateDirectoryCore(updatingDirHashedPath, request), false);
         }
 
         public bool CopyDirectory(string copyingDirectoryHashedPath, string targetDirectoryHashedPath) =>
-            WithFileSystemLock(() => CopyDirectoryCore(copyingDirectoryHashedPath, targetDirectoryHashedPath));
+            WithFileSystemLock(() => CopyDirectoryCore(copyingDirectoryHashedPath, targetDirectoryHashedPath), false);
 
         public (bool, string) DeleteDirectory(string hashedPath) =>
-            WithFileSystemLock(() => DeleteDirectoryCore(hashedPath));
+            WithFileSystemLock(() => DeleteDirectoryCore(hashedPath), (false, "Playground unavailable."));
 
         public Task<bool> CreateFile(RoofFileData fileData)
         {
             var request = SnapshotFile(fileData)!;
-            return WithFileSystemLockAsync(() => CreateFileCore(request));
+            return WithFileSystemLockAsync(() => CreateFileCore(request), false);
         }
 
         public Task<(bool, RoofFileData?)> UpdateFile(RoofFileData fileData)
@@ -257,24 +266,30 @@ namespace Roof.Engine.Managers
             {
                 var result = await UpdateFileCore(request).ConfigureAwait(false);
                 return (result.Item1, SnapshotFile(result.Item2));
-            });
+            }, (false, null));
         }
 
         public Task<(bool, string)> DeleteFile(string hashedPath) =>
-            WithFileSystemLockAsync(() => Task.FromResult(DeleteFileCore(hashedPath)));
+            WithFileSystemLockAsync(() => Task.FromResult(DeleteFileCore(hashedPath)), (false, "Playground unavailable."));
 
         public Task<(bool, string)> GetFileData(string fileHashedPath) =>
-            WithFileSystemLockAsync(() => GetFileDataCore(fileHashedPath));
+            WithFileSystemLockAsync(() => GetFileDataCore(fileHashedPath), (false, "Playground unavailable."));
 
-        private T WithFileSystemLock<T>(Func<T> operation)
+        private T WithFileSystemLock<T>(Func<T> operation, T failure)
         {
+            if (!_hasPlaygroundAccess)
+                return failure;
+
             _fileSystemGate.Wait();
             try { return operation(); }
             finally { _fileSystemGate.Release(); }
         }
 
-        private async Task<T> WithFileSystemLockAsync<T>(Func<Task<T>> operation)
+        private async Task<T> WithFileSystemLockAsync<T>(Func<Task<T>> operation, T failure)
         {
+            if (!_hasPlaygroundAccess)
+                return failure;
+
             await _fileSystemGate.WaitAsync().ConfigureAwait(false);
             try { return await operation().ConfigureAwait(false); }
             finally { _fileSystemGate.Release(); }

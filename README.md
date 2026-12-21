@@ -1,6 +1,6 @@
 # Roof
 
-**Personal World-Wide Internet - Decentralized, Federated, and Eternally Connected Data Storage and Internet.**
+**Personal World-Wide Internet - Decentralised, Federated, and Eternally Connected Data Storage and Internet.**
 
 Roof is an open-source Personal Internet project developed by Data Foundation Lab (DFLab). Its development brings together user-controlled storage, connectivity and applications around personally operated Roof nodes.
 
@@ -28,7 +28,7 @@ The following views describe the Developer Preview 0.1.0 implementation. They di
 
 Solid arrows show communication or runtime interactions; arrowheads indicate message or operation direction, not which endpoint opens the socket. RoofDeck is a separate application and is not included here. The SDK uses its local bridge rather than opening an independent engine session. The host application supplies Roof.Client's remote provider. Local operation can continue while the engine retries a failed PathFinder connection.
 
-Enrollment occurs locally; the engine rejects registration through PathFinder. The relay routes by announced identifiers and does not provide an account authentication authority, persistent storage or an offline queue. Direct SFTP reaches the same shared playground through SSH and is not tunneled by PathFinder. Proxy, TLS and release hosting are deployment dependencies, not infrastructure supplied by this repository.
+Enrolment occurs locally; the engine rejects registration through PathFinder. The relay routes by announced identifiers and does not provide an account authentication authority, persistent storage or an offline queue. Direct SFTP reaches the same shared playground through SSH and is not tunnelled by PathFinder. Proxy, TLS and release hosting are deployment dependencies, not infrastructure supplied by this repository.
 
 ### engine Services and Host Integration
 
@@ -40,11 +40,11 @@ This view groups responsibilities and key interactions rather than listing every
 | --- | --- | --- |
 | [Roof.Engine](Src/Roof.Engine/) | Node startup and host provisioning; configuration and client registration; command dispatch; shared storage; setup AP; relay connectivity; updates and log maintenance | Roof.Common |
 | [Roof.PathFinder](Src/Roof.PathFinder/) | In-memory WebSocket connection registry, identifier-based packet forwarding, heartbeats and session replacement | Roof.Common |
-| [Roof.Client](Src/Roof.Client/) | Reusable managed client library: LAN discovery, enrollment, encryption material in memory, local commands and externally supplied relay connection | Roof.Common |
-| [Roof.Common](Src/Roof.Common/) | Request/response and filesystem data types, serialization, TCP/UDP/WebSocket providers, crypto helpers, logging and network discovery | None; NuGet dependency on System.IO.Hashing 9.0.2 |
+| [Roof.Client](Src/Roof.Client/) | Reusable managed client library: LAN discovery, enrolment, encryption material in memory, local commands and externally supplied relay connection | Roof.Common |
+| [Roof.Common](Src/Roof.Common/) | Request/response and filesystem data types, serialisation, TCP/UDP/WebSocket providers, crypto helpers, logging and network discovery | None; NuGet dependency on System.IO.Hashing 9.0.2 |
 | [Roof.NativeAppSDK](Src/Roof.NativeAppSDK/) | Native application integration through a local RoofDeck bridge, with filesystem requests and callbacks | Roof.Common |
 | [Roof.ClientTestConsole](Src/Roof.ClientTestConsole/) | Interactive development harness used before integration into RoofDeck | Roof.Client and Roof.Common |
-| [VMTesting](VMTesting/) | Docker compilation wrappers and a Pi-oriented Linux runtime approximation | Builds source projects and mounts published artifacts |
+| [VMTesting](VMTesting/) | Docker compilation wrappers and a Pi-oriented Linux runtime approximation | Builds source projects and mounts published artefacts |
 
 The engine's `ClientManagerService` accepts local traffic and periodically monitors the setup AP. `PathFinderService` connects outward to the relay, retries connections and handles remote clients. `UpdateService` checks for updates in non-DEBUG builds. `ResourceManagerService` currently maintains logs; the broader resource-monitoring comments are not implemented metrics. Managers handle configuration, client state, filesystem commands and OS operations. See [engine startup](Src/Roof.Engine/Program.cs) and [service registration](Src/Roof.Engine/Services/ServiceManager.cs).
 
@@ -52,7 +52,7 @@ The engine's `ClientManagerService` accepts local traffic and periodically monit
 
 The source contains implementations for:
 
-- Local presence discovery on UDP 6969, local command connections on TCP 8671, local enrollment and registered-client connections.
+- Local presence discovery on UDP 6969, local command connections on TCP 8671, local enrolment and registered-client connections.
 - Per-client AES key/IV generation, encrypted command payloads, credential rotation and encrypted installation configuration.
 - Linux account creation, client and root password changes, shared SFTP access and a common playground filesystem.
 - Directory lookup, creation, update, copy and deletion; file lookup, creation, update, deletion and whole-file data retrieval.
@@ -66,7 +66,7 @@ These are implemented experimental capabilities, not a production support or sec
 | --- | --- |
 | engine runtime | Intended for Raspberry Pi 5, Linux ARM64, with a Debian-style userspace and systemd. Native Windows/macOS engine operation and arbitrary Linux hardware are not supported. |
 | PathFinder | Supplied NativeAOT workflow targets Linux ARM64. The source is a .NET console server, but no broader server-platform deployment matrix is established. |
-| Client/Common/NativeAppSDK | .NET 10 managed libraries, buildable with an appropriate SDK on Windows, Linux or macOS. OS networking tools, interface selection and permissions affect runtime behavior; this is not a guarantee for every OS/CPU combination. No mobile, browser or native C ABI distribution is supplied. |
+| Client/Common/NativeAppSDK | .NET 10 managed libraries, buildable with an appropriate SDK on Windows, Linux or macOS. OS networking tools, interface selection and permissions affect runtime behaviour; this is not a guarantee for every OS/CPU combination. No mobile, browser or native C ABI distribution is supplied. |
 | Developer tooling | Unix shell wrapper for Linux/macOS and batch wrapper for Windows; Docker must execute Linux ARM64 containers natively or through configured emulation. A wrapper's host OS is not an engine runtime target. |
 
 ### Known Limitations
@@ -129,18 +129,18 @@ These are compile configurations, not isolated environments or evidence of publi
 
 The host operations in this table apply when `ManageHost` is enabled. Automatic update checks run in IA, BETA and RELEASE for either value of `ManageHost`.
 
-| Configuration | Meaning | engine update channel | Managed engine behavior |
+| Configuration | Meaning | engine update channel | Managed engine behaviour |
 | --- | --- | --- | --- |
 | DEBUG | Debugging | `ia` if updater is invoked manually | Skips automatic update checks, startup-unit installation and immediate offline AP startup. Still provisions SSH/storage, starts local and relay services, and periodically monitors the AP. Can log packet contents. |
 | IA | Internal Availability | `ia` | Startup update check when internet is detected; background checks after setup; startup-unit provisioning; immediate offline AP setup. |
 | BETA | Beta Testing | `beta` | Same startup/update branches as IA, using the beta channel. |
 | RELEASE | Release configuration | `pa` | Same startup/update branches as IA, using the public-availability channel. Not a stable-release guarantee. |
 
-In managed appliance mode all configurations share the same key directory, Linux users/group, SSH configuration, storage and service names. Changing the working directory only separates working-directory state; it does not create a separate installation. Builds can recognize existing clients or modify an existing installation's host state.
+In managed appliance mode all configurations share the same key directory, Linux users/group, SSH configuration, storage and service names. Changing the working directory only separates working-directory state; it does not create a separate installation. Builds can recognise existing clients or modify an existing installation's host state.
 
 Once service startup is reached, every configuration starts the PathFinder connection/retry loop and announces the Roof identifier when connected. Historically configured hosted services are shared dependencies, not a dedicated development sandbox. The published source replaces their addresses with `PATHFINDER_PUBLIC_URL` in [PathFinderService.cs](Src/Roof.Engine/Services/PathFinderService.cs) and `RELEASE_CHANNEL_BASE_URL` in [ReleaseServerIngressManager.cs](Src/Roof.Engine/Managers/ReleaseServerIngressManager.cs). These are non-URL source placeholders, not environment-variable substitutions. Remote connectivity and update requests fail until suitable addresses are supplied and the code rebuilt. Host provisioning can still execute with those placeholders unchanged.
 
-For startup update checks or managed AP decisions, the engine pings `8.8.8.8` to infer internet availability. Blocking ICMP can therefore affect update/AP decisions even if HTTP connectivity works. Endpoint externalization, an RT development relay, separate development credential storage/authentication and safer DEBUG defaults remain follow-up work.
+For startup update checks or managed AP decisions, the engine pings `8.8.8.8` to infer internet availability. Blocking ICMP can therefore affect update/AP decisions even if HTTP connectivity works. Endpoint externalisation, an RT development relay, separate development credential storage/authentication and safer DEBUG defaults remain follow-up work.
 
 ## PathFinder and Release Infrastructure
 
@@ -171,9 +171,9 @@ The consumer expects:
 
 - `<base>/<channel>/artifact_versions.json`, with an `artifacts` array containing a `RoofEngine` entry and `Version` and `LINUX_ARM64_Hash`.
 - `<base>/<channel>/roofengine/<version>/<artifact>/Roof.Engine`, where channel is `ia`, `beta` or `pa`.
-- A `LINUX_ARM64` artifact. The current updater hardcodes ARM64 for every Linux process, including x64.
+- A `LINUX_ARM64` artefact. The current updater hardcodes ARM64 for every Linux process, including x64.
 
-The updater downloads an executable, checks SHA-256 against metadata from that same service, replaces the installed binary and restarts it. This is not independent signed-update verification. Protect the service, metadata, upload path, DNS/TLS and all credentials with authority to publish updates: they can influence code subsequently run with engine privileges. No private service credentials, access to DFLab infrastructure, or executable artifacts are supplied by this source preview.
+The updater downloads an executable, checks SHA-256 against metadata from that same service, replaces the installed binary and restarts it. This is not independent signed-update verification. Protect the service, metadata, upload path, DNS/TLS and all credentials with authority to publish updates: they can influence code subsequently run with engine privileges. No private service credentials, access to DFLab infrastructure, or executable artefacts are supplied by this source preview.
 
 ## engine Host, Filesystem and Access requirements
 
@@ -189,7 +189,17 @@ Managed startup requires an encrypted configuration with `ManageHost=true` and i
 
 The local protocol remains on TCP `8671` and UDP `6969`. The engine runs in the foreground, but its startup-completed log does not guarantee that either asynchronous listener has finished binding. Actual listener responses are the acceptance check for offline ordinary-user startup and managed Pi startup.
 
-Automatic updates remain enabled in IA, BETA and RELEASE independently of `ManageHost`, including the startup internet probe and background checks after initial setup. Independent relaunch uses the engine process identity. Only managed relaunch uses `sudo -n`. The updater still selects ARM64 artifacts on x64.
+Automatic updates remain enabled in IA, BETA and RELEASE independently of `ManageHost`, including the startup internet probe and background checks after initial setup. Independent relaunch uses the engine process identity. Only managed relaunch uses `sudo -n`. The updater still selects ARM64 artefacts on x64.
+
+### Exclusive engine ownership on Linux
+
+Run one engine per installation, across all builds. Startup takes a nonblocking exclusive Linux `flock` on the working directory before creating installation state. It also locks `roof_config/`, the selected key directory (including client keys), and the playground directory. A busy lock, unsupported platform or locking error blocks startup with exit code 1. Check the diagnostic and stop the current owner or correct the storage setup before retrying. A failed attempt may write logs. There is no stale lock file to delete.
+
+The appliance key directory `/etc/Roof/keys` is shared even when an existing installation using it has `ManageHost=false`. Run only one managed engine per appliance. The same appliance key lock covers first-time creation of `/srv/roof/playground`, which the engine also locks before provisioning or migrating user data. Separate working directories cannot isolate shared accounts, SSH, services or appliance storage.
+
+Use dedicated, trusted local Linux directories. Mount all volumes before startup and keep directory identities stable until exit. For bind mounts or containers, every contender must see the same directory inodes and kernel lock domain. Verify contention on the actual mounts. Do not replace, remount, nest or partially share installation trees, bind individual state files, or use independent writable overlays over shared state. Network filesystems, multi-host writers and storage that ignores or emulates locks without verified exclusion are unsupported.
+
+Locks are advisory. Older engines, SFTP clients and external tools can bypass them. Stop all engines and other writers before restoring, relocating or manually editing state. Wait for actual process termination before restarting, including after a shutdown timeout. Forced termination releases locks but can interrupt writes. Check installation integrity before resuming.
 
 ### Operating System and Hardware
 
@@ -197,7 +207,7 @@ With `ManageHost` enabled, the engine assumes a Pi 5-style Linux ARM64 environme
 
 NetworkManager, D-Bus and `nmcli`, `ip`, `iw`, `rfkill` and Wi-Fi scanning tools are required for the Wi-Fi paths. The code assumes a wireless interface named `wlan0` and a driver capable of creating an AP interface `ap0`. The profile is named `RoofAP`, advertises **Roof Setup**, uses the 2.4 GHz `bg` band and IPv4 shared mode, and has no Wi-Fi password. AP monitoring runs approximately every fifteen seconds. Recovery can unblock Wi-Fi, change radio/interface state, recreate AP configuration and restart NetworkManager. This can disrupt the host's existing connectivity.
 
-A container without physical Wi-Fi/driver access cannot validate these operations. Neither successful ARM64 compilation nor a Pi-labeled container establishes compatibility with another board, network device or Linux distribution. Device checks are stubs; do not rely on the engine to reject incompatible hardware before it changes host state.
+A container without physical Wi-Fi/driver access cannot validate these operations. Neither successful ARM64 compilation nor a Pi-labelled container establishes compatibility with another board, network device or Linux distribution. Device checks are stubs; do not rely on the engine to reject incompatible hardware before it changes host state.
 
 ### Linux Accounts, Shared Storage and SFTP
 
@@ -226,22 +236,22 @@ The chroot and its parents must satisfy OpenSSH ownership/access requirements, i
 | `/etc/Roof/keys/roof_config.key` | Appliance configuration AES key and IV. Writer sets root ownership and mode `0600`. |
 | `/etc/Roof/keys/<clientID>.key` | Per-client network key and IV, also root-owned `0600`. |
 | `/etc/Roof/keys/` | Managed installation key namespace across builds; writer enforces root ownership and `0700`. Protect `/etc/Roof` and ancestor paths as well. |
-| `<working-directory>/roof_config/config.json` | Whole-file encrypted configuration, including `ManageHost`, installation ID, setup state and registered clients. Protect the directory from replacement or unauthorized writes. |
+| `<working-directory>/roof_config/config.json` | Whole-file encrypted configuration, including `ManageHost`, installation ID, setup state and registered clients. Protect the directory from replacement or unauthorised writes. |
 | `/srv/roof/playground` | Shared client data, group permissions and default ACLs as described above. |
 | `/etc/ssh/sshd_config` | Privileged SSH/SFTP configuration modified by the engine. |
 | `/etc/systemd/system/roofenginestartup.service` | Non-DEBUG startup unit, installed root-owned `0644`, referencing the current executable and working directory. |
 | `/tmp/roofenginestartup.service.tmp` | Fixed temporary unit staging path. The existing installer assumes this location is trusted. |
-| Executable, working directory, logs and update artifacts | Must be protected from unprivileged modification; the engine can execute/re-execute privileged code from these locations. |
+| Executable, working directory, logs and update artefacts | Must be protected from unprivileged modification; the engine can execute/re-execute privileged code from these locations. |
 
 Each key file stores **48 raw bytes: a 32-byte AES-256 key followed by a 16-byte IV**. These files are not themselves encrypted or held in a hardware vault. Configuration encryption and its stored SHA-256 integrity field do not replace OS access controls. Missing keys, failed decryption or integrity mismatches can block startup and require manual recovery. Preserve configuration and matching keys together when backing up isolated test installations.
 
-Network encryption uses the existing AES helpers and stored IVs; it is not a reviewed authenticated key-exchange system. Local enrollment sends the new client's key/IV over the initial TCP exchange before encryption is established and can enroll additional clients after initial setup. Remote enrollment through the relay is rejected. Only allow enrollment on a trusted isolated network. Roof.Client holds caller-supplied key material in process memory; persistent client credential storage belongs to its consuming application.
+Network encryption uses the existing AES helpers and stored IVs; it is not a reviewed authenticated key-exchange system. Local enrolment sends the new client's key/IV over the initial TCP exchange before encryption is established and can enrol additional clients after initial setup. Remote enrolment through the relay is rejected. Only allow enrolment on a trusted isolated network. Roof.Client holds caller-supplied key material in process memory; persistent client credential storage belongs to its consuming application.
 
 Keep real keys, configuration, passwords, user files and logs out of source control and development images. DEBUG can log packet data. Protect the binary and all directories from which privileged startup/update code is loaded; for managed installations, changing only the working directory does not isolate the host-wide keys, accounts or services.
 
 ## VMTesting
 
-VMTesting is a development aid for NativeAOT compilation and partial Linux runtime testing. Despite its name, its scripts create Docker containers and a Docker bridge; they do not create a fully isolated virtual machine. See [VMTesting/readme.md](VMTesting/readme.md) for commands and shutdown behavior.
+VMTesting is a development aid for NativeAOT compilation and partial Linux runtime testing. Despite its name, its scripts create Docker containers and a Docker bridge; they do not create a fully isolated virtual machine. See [VMTesting/readme.md](VMTesting/readme.md) for commands and shutdown behaviour.
 
 Independent Linux x64 is the default for the [engine build and run commands](VMTesting/readme.md#independent-linux-x64). The engine runs unprivileged with loopback ports and a dedicated state volume.
 
@@ -249,9 +259,9 @@ The Raspberry Pi 5 runtime image uses ARM64 Debian Bookworm with systemd, SSH an
 
 The Pi runtime actions use `--privileged` and writable mounts. They mount `Src/Roof.Engine/VM_PUBLISHED_ARTIFACTS/` at `/roof`, so files written there persist on the Docker host. They create `roof-vm-net` on `192.168.0.0/24` with gateway `.1`; ordinary runtime uses `.253`, full runtime `.254`. This fixed subnet can conflict with an existing LAN. They publish host TCP 22/8671 and UDP 6969/8671 without a loopback-only binding. Published ports do not guarantee LAN discovery through Docker networking.
 
-`run-engine` starts the engine in a Bash-based container without systemd as PID 1, so service operations may fail. `run-engine-full` starts a detached container named `roof-runtimeVM` with the image's systemd command and then executes the engine; it requires suitable Docker/systemd/cgroup support. Leaving its interactive shell does not stop the detached container; stop it with `docker stop roof-runtimeVM`. Removed containers leave mounted host artifacts intact.
+`run-engine` starts the engine in a Bash-based container without systemd as PID 1, so service operations may fail. `run-engine-full` starts a detached container named `roof-runtimeVM` with the image's systemd command and then executes the engine; it requires suitable Docker/systemd/cgroup support. Leaving its interactive shell does not stop the detached container; stop it with `docker stop roof-runtimeVM`. Removed containers leave mounted host artefacts intact.
 
-The runtime does not supply or validate physical Pi peripherals, `wlan0`/AP driver behavior, complete NetworkManager integration, production routing/TLS, external relays or release hosting. A privileged runtime can affect its Docker host and mounted files. Run the entire workflow inside a disposable VM with isolated networking and no valuable host mounts; do not treat it as a production deployment method.
+The runtime does not supply or validate physical Pi peripherals, `wlan0`/AP driver behaviour, complete NetworkManager integration, production routing/TLS, external relays or release hosting. A privileged runtime can affect its Docker host and mounted files. Run the entire workflow inside a disposable VM with isolated networking and no valuable host mounts; do not treat it as a production deployment method.
 
 ## Roadmap
 
@@ -277,8 +287,8 @@ Current project specifications describe the project direction and component desi
 - [SECURITY.md](SECURITY.md): supported-version policy, private vulnerability reporting and coordinated disclosure for Roof.
 - [MAINTAINERS.md](MAINTAINERS.md): accountable responsibilities, public issue labels and reporting setup/verification steps.
 - [BUILDING.md](BUILDING.md): component builds and NativeAOT workflow.
-- [DEVELOPMENT.md](DEVELOPMENT.md): development procedures, configuration behavior and privileged execution boundaries.
+- [DEVELOPMENT.md](DEVELOPMENT.md): development procedures, configuration behaviour and privileged execution boundaries.
 - [DISTRIBUTION.md](DISTRIBUTION.md): distribution model and future release procedures.
 - [LICENSING.md](LICENSING.md), [LICENSES/](LICENSES/) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): component terms and third-party attribution.
 
-Roof.Engine is GPL-3.0-only; Roof.PathFinder is AGPL-3.0-only; Roof.Client, Roof.Common and Roof.NativeAppSDK are LGPL-3.0-only; VMTesting is Apache-2.0. The current licensing document lists ClientTestConsole as N/A; its presence is not a blanket license grant. No single repository-wide license replaces the component allocations. See the licensing documents for combined-work and NativeAOT rebuilding details.
+Roof.Engine is GPL-3.0-only; Roof.PathFinder is AGPL-3.0-only; Roof.Client, Roof.Common and Roof.NativeAppSDK are LGPL-3.0-only; VMTesting is Apache-2.0. The current licensing document lists ClientTestConsole as N/A; its presence is not a blanket licence grant. No single repository-wide licence replaces the component allocations. See the licensing documents for combined-work and NativeAOT rebuilding details.
