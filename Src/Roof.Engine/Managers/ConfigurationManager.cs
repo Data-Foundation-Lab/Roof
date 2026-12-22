@@ -56,7 +56,6 @@ namespace Roof.Engine.Managers
         private static string _configurationFilePath = string.Empty;
         private static string _keyDirectory = string.Empty;
         private static bool _usesApplianceKeys;
-        private static Func<string, UnixFileMode, Task> _setKeyPermissions = SetPrivatePermissions;
 
         // Only successful bootstrap can grant host access. Concurrent and repeated callers
         // share one decision, independent of the mutable configuration and key location.
@@ -80,71 +79,96 @@ namespace Roof.Engine.Managers
             return SafePath.CanonicalizeUnder(Path.Combine(_keyDirectory, $"{clientID}.key"), _keyDirectory);
         }
 
-        private static (string Directory, bool Appliance) ResolveKeyDirectory(bool existing)
-        {
-            var local = SafePath.CanonicalizeUnder(Path.Combine(InstallationRoot, "keys"), InstallationRoot);
-            if (!existing)
-            {
-                Directory.CreateDirectory(local, PRIVATE_DIRECTORY_FILE_MODE);
-                return (local, false);
-            }
+        private static string ApplianceKeyDirectory => SafePath.CanonicalizeUnder("/etc/Roof/keys", "/etc/Roof");
 
-            // Probe both components so a non-directory parent or access error blocks fallback.
+        private static bool DirectoryPresent(string path)
+        {
             try
             {
-                if ((File.GetAttributes(local) & FileAttributes.Directory) == 0)
-                    throw new IOException("Expected a directory for local keys.");
-                File.GetAttributes(ConfigurationKeyPath(local));
-                return (local, false);
+                if ((File.GetAttributes(path) & FileAttributes.Directory) == 0)
+                    throw new IOException($"Expected a directory at {path}.");
+                return true;
             }
             catch (FileNotFoundException)
             {
-                return (SafePath.CanonicalizeUnder("/etc/Roof/keys", "/etc/Roof"), true);
+                return false;
+            }
+            catch (DirectoryNotFoundException) when (!DirectoryPresent(Path.GetDirectoryName(path)!))
+            {
+                // A missing parent is allowed. A non-directory parent is invalid.
+                return false;
             }
         }
 
-        private static async Task<byte[]?> ReadIfPresent(string path)
+        private static void RequireEmptyOrAbsent(string directory)
+        {
+            if (DirectoryPresent(directory) && Directory.EnumerateFileSystemEntries(directory).Any())
+                throw new InvalidDataException($"Missing configuration with existing state in {directory}. Manual recovery required.");
+        }
+
+        private static (string Directory, bool Appliance) ResolveKeyDirectory(string local)
+        {
+            if (DirectoryPresent(local))
+            {
+                try
+                {
+                    File.GetAttributes(ConfigurationKeyPath(local));
+                    return (local, false);
+                }
+                catch (FileNotFoundException) { }
+            }
+
+            return (ApplianceKeyDirectory, true);
+        }
+
+        private static async Task<byte[]?> ReadIfPresent(string path, int? expectedLength = null)
         {
             try
             {
-                return await File.ReadAllBytesAsync(path);
+                if (IsInstallationOwner)
+                    return await File.ReadAllBytesAsync(path);
+
+                // Reject empty files and pipes before opening them during bootstrap.
+                long length = new FileInfo(path).Length;
+                if (length == 0 || (expectedLength.HasValue && length != expectedLength.Value))
+                    throw new InvalidDataException($"Invalid installation file length at {path}.");
             }
             catch (FileNotFoundException)
             {
                 return null;
             }
+
+            // A file disappearing after inspection is a bootstrap failure.
+            return await File.ReadAllBytesAsync(path);
         }
 
         private static async Task<byte[]?> ReadKey(string path)
         {
-            var bytes = await ReadIfPresent(path);
+            var bytes = await ReadIfPresent(path, 48);
             if (bytes != null && bytes.Length != 48)
                 throw new InvalidDataException("Expected a 48-byte encryption key file.");
             return bytes;
         }
 
-        private static Task SetPrivatePermissions(string path, UnixFileMode mode)
+        [DllImport("libc", SetLastError = true)]
+        private static extern int chown([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint owner, uint group);
+
+        private static void SetKeyPermissions(string path, UnixFileMode mode, bool manageHost)
         {
+            // Managed storage is root-only. Migration cannot use the host shell
+            // before bootstrap commits, and independent stores retain their owner.
+            if (manageHost && chown(path, 0, 0) != 0)
+                throw new IOException($"Cannot secure appliance keys at {path} (errno {Marshal.GetLastPInvokeError()}).");
             File.SetUnixFileMode(path, mode);
-            return Task.CompletedTask;
         }
 
-        private static async Task SetAppliancePermissions(string path, UnixFileMode mode)
-        {
-            var quoted = SafePath.ShellQuote(path);
-            var result = await Shell.ExecuteAsync(
-                $"sudo chown root:root -- {quoted} && sudo chmod {Convert.ToString((int)mode, 8)} -- {quoted}");
-            if (!string.IsNullOrEmpty(result))
-                throw new IOException("Failed to secure appliance key storage: " + result);
-        }
-
-        private static async Task WriteEncryptionKey(string path, byte[] bytes, bool overwrite)
+        private static async Task WriteEncryptionKey(string path, byte[] bytes, bool overwrite, bool manageHost)
         {
             if (bytes.Length != 48)
                 throw new ArgumentException("Expected a 48-byte encryption key file.", nameof(bytes));
 
             // The directory is already locked. Do not recreate it if it disappears.
-            await _setKeyPermissions(_keyDirectory, PRIVATE_DIRECTORY_FILE_MODE);
+            SetKeyPermissions(_keyDirectory, PRIVATE_DIRECTORY_FILE_MODE, manageHost);
             var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
@@ -159,7 +183,7 @@ namespace Roof.Engine.Managers
                     await stream.WriteAsync(bytes);
                 }
 
-                await _setKeyPermissions(temporaryPath, PRIVATE_FILE_FILE_MODE);
+                SetKeyPermissions(temporaryPath, PRIVATE_FILE_FILE_MODE, manageHost);
                 SafePath.CanonicalizeUnder(path, _keyDirectory);
                 File.Move(temporaryPath, path, overwrite);
             }
@@ -169,14 +193,14 @@ namespace Roof.Engine.Managers
             }
         }
 
-        private static async Task WriteConfigurationFile(byte[] ciphertext)
+        private static async Task WriteConfigurationFile(byte[] ciphertext, bool overwrite)
         {
             var path = SafePath.CanonicalizeUnder(_configurationFilePath, InstallationRoot);
             var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 await File.WriteAllBytesAsync(temporaryPath, ciphertext);
-                File.Move(temporaryPath, SafePath.CanonicalizeUnder(path, InstallationRoot), true);
+                File.Move(temporaryPath, SafePath.CanonicalizeUnder(path, InstallationRoot), overwrite);
             }
             finally
             {
@@ -229,7 +253,7 @@ namespace Roof.Engine.Managers
 
             try
             {
-                await WriteEncryptionKey(ClientKeyPath(clientID), EncodeKey(nek, niv), true);
+                await WriteEncryptionKey(ClientKeyPath(clientID), EncodeKey(nek, niv), true, HostManagementEnabled);
                 return true;
             }
             catch (Exception ex)
@@ -251,36 +275,51 @@ namespace Roof.Engine.Managers
                     return false;
 
                 var configDirectory = SafePath.CanonicalizeUnder(Path.Combine(InstallationRoot, "roof_config"), InstallationRoot);
-                Directory.CreateDirectory(configDirectory);
-                if (!ownership.TryAcquire(configDirectory))
-                    return false;
-
+                var localKeys = SafePath.CanonicalizeUnder(Path.Combine(InstallationRoot, "keys"), InstallationRoot);
                 _configurationFilePath = SafePath.CanonicalizeUnder(Path.Combine(configDirectory, "config.json"), configDirectory);
-                var contents = await ReadIfPresent(_configurationFilePath);
-                (_keyDirectory, _usesApplianceKeys) = ResolveKeyDirectory(contents != null);
-                if (!ownership.TryAcquire(_keyDirectory))
-                    return false;
+
+                byte[]? contents = null;
+                if (DirectoryPresent(configDirectory))
+                {
+                    if (!ownership.TryAcquire(configDirectory))
+                        return false;
+                    contents = await ReadIfPresent(_configurationFilePath);
+                }
 
                 if (contents != null)
                 {
+                    (_keyDirectory, _usesApplianceKeys) = ResolveKeyDirectory(localKeys);
+                    if (!ownership.TryAcquire(_keyDirectory))
+                        return false;
                     if (await LoadConfiguration(contents, ownership) == null)
                         return false;
                 }
                 else
                 {
-                    if (!TryAcquirePlaygroundOwnership(ownership, false))
-                        return false;
-                    if (await ReadKey(ConfigurationKeyPath(_keyDirectory)) == null)
+                    var playground = ClientFileSystemManager.GetPlaygroundPath(false);
+                    RequireEmptyOrAbsent(configDirectory);
+                    RequireEmptyOrAbsent(localKeys);
+                    RequireEmptyOrAbsent(playground);
+                    RequireEmptyOrAbsent(ApplianceKeyDirectory);
+                    RequireEmptyOrAbsent(ClientFileSystemManager.GetPlaygroundPath(true));
+
+                    _keyDirectory = localKeys;
+                    foreach (var directory in new[] { configDirectory, localKeys, playground })
                     {
-                        var (iv, key) = Security.AES256.GenerateAESIVAndKey();
-                        await WriteEncryptionKey(ConfigurationKeyPath(_keyDirectory), EncodeKey(key, iv), false);
+                        Directory.CreateDirectory(directory, PRIVATE_DIRECTORY_FILE_MODE);
+                        if (!ownership.TryAcquire(directory))
+                            return false;
+                        RequireEmptyOrAbsent(directory);
                     }
+
+                    // Publish the key first. If configuration creation fails, leave the
+                    // key as evidence of incomplete initialization for explicit recovery.
+                    var (iv, key) = Security.AES256.GenerateAESIVAndKey();
+                    await WriteEncryptionKey(ConfigurationKeyPath(localKeys), EncodeKey(key, iv), overwrite: false, manageHost: false);
                     if (!await CreateDefaultConfigurationFile())
                         return false;
                 }
 
-                if (HostManagementEnabled)
-                    _setKeyPermissions = SetAppliancePermissions;
                 _installationOwnership = ownership;
                 return true;
             }
@@ -337,7 +376,11 @@ namespace Roof.Engine.Managers
 
         internal static Task<bool> SaveLoadedConfiguration()
         {
-            return IsInstallationOwner ? SaveConfiguration(_configuration) : Task.FromResult(true);
+            // Shutdown can run during initialization. Never start or wait for bootstrap here.
+            if (!_bootstrap.IsValueCreated || !_bootstrap.Value.IsCompletedSuccessfully || !_bootstrap.Value.Result)
+                return Task.FromResult(true);
+
+            return SaveConfiguration(_configuration);
         }
 
         public static RoofConfiguration GetConfiguration() => _configuration;
@@ -346,7 +389,7 @@ namespace Roof.Engine.Managers
             IsInstallationOwner ? SaveConfigurationCore(configuration, HostManagementEnabled)
                 : Task.FromResult(BlockOperation("Saving configuration requires installation ownership."));
 
-        private static async Task<bool> SaveConfigurationCore(RoofConfiguration? configuration, bool manageHost)
+        private static async Task<bool> SaveConfigurationCore(RoofConfiguration? configuration, bool manageHost, bool overwrite = true)
         {
             try
             {
@@ -376,7 +419,7 @@ namespace Roof.Engine.Managers
                 var (loadedCfgEncKey, loadedCfgEncIV) = await ReadConfigurationKey();
                 byte[] encryptedConfig = Security.AES256.ManagedNetworkEncrypt(loadedCfgEncKey, loadedCfgEncIV, serialisedJsonConfig);
                 
-                await WriteConfigurationFile(encryptedConfig);
+                await WriteConfigurationFile(encryptedConfig, overwrite);
                 configuration.Sha256FileHash = snapshot.Sha256FileHash;
                 _configuration = configuration;
                 return true;
@@ -395,15 +438,11 @@ namespace Roof.Engine.Managers
                 var (loadedCfgEncKey, loadedCfgEncIV) = await ReadConfigurationKey();
                 string configFileContent = Security.AES256.ManagedNetworkDecrypt(loadedCfgEncKey, loadedCfgEncIV, readEncryptedConfigFileContent, readEncryptedConfigFileContent.Length);
 
-                if (!configFileContent.IsStringJson())
-                {
-                    Logger.LogToFile("[ConfigurationManager] -  LoadConfiguration(): Failed to decrypt config file.", LogSeverity.Danger);
-                    return null;
-                }
-                
-                RoofConfiguration? deserialisedConfig = JsonSerializer.Deserialize<RoofConfiguration>(configFileContent, RoofConfigurationJSONContext.Default.RoofConfiguration);
+                using var document = JsonDocument.Parse(configFileContent, new JsonDocumentOptions { AllowDuplicateProperties = false });
+                var root = document.RootElement;
+                RoofConfiguration? deserialisedConfig = root.Deserialize(RoofConfigurationJSONContext.Default.RoofConfiguration);
 
-                if(deserialisedConfig == null)
+                if (deserialisedConfig == null)
                 {
                     Logger.LogToFile($"[ConfigurationManager] - LoadConfiguration(): deserialisedConfig returned null.");
                     return null;
@@ -426,6 +465,14 @@ namespace Roof.Engine.Managers
                     return null;
                 }
                 
+                if (deserialisedConfig.SchemaVersion is < 0 or > CURRENT_CONFIG_FILE_SCHEMA_VERSION ||
+                    !Guid.TryParseExact(deserialisedConfig.RoofIdentifier, "N", out var id) || id == Guid.Empty ||
+                    deserialisedConfig.RegisteredClients == null ||
+                    deserialisedConfig.RegisteredClients.Any(pair => !SecurityManager.IsValidClientID(pair.Key) || pair.Value == null) ||
+                    (deserialisedConfig.SchemaVersion == CURRENT_CONFIG_FILE_SCHEMA_VERSION &&
+                        (!root.TryGetProperty("ManageHost", out _) || !root.TryGetProperty("HasCompletedInitialSetup", out _))))
+                    throw new InvalidDataException("Invalid or incomplete installation configuration.");
+
                 bool manageHost = deserialisedConfig.ManageHost;
                 if (manageHost && !_usesApplianceKeys)
                 {
@@ -439,7 +486,7 @@ namespace Roof.Engine.Managers
                 if (deserialisedConfig.SchemaVersion < CURRENT_CONFIG_FILE_SCHEMA_VERSION)
                 {
                     if (deserialisedConfig.SchemaVersion < 2)
-                        deserialisedConfig = await Migrate(configFileContent, deserialisedConfig);
+                        await Migrate(root, manageHost);
                     deserialisedConfig.SchemaVersion = CURRENT_CONFIG_FILE_SCHEMA_VERSION;
 
                     // After migration, persist upgraded file
@@ -473,7 +520,7 @@ namespace Roof.Engine.Managers
                     ///////////ENCRYPTED///////////
                 };
 
-                return await SaveConfigurationCore(defaultConfig, false);
+                return await SaveConfigurationCore(defaultConfig, false, overwrite: false);
             }
             catch (Exception ex)
             {
@@ -482,62 +529,42 @@ namespace Roof.Engine.Managers
             }
         }
         
-        private static async Task<RoofConfiguration> Migrate(string rawJson, RoofConfiguration current)
+        private static async Task Migrate(JsonElement root, bool manageHost)
         {
-            using var doc = JsonDocument.Parse(rawJson);
-            var root = doc.RootElement;
-            
-            //ROOT LEVEL MIGRATIONS
-            Logger.LogToFile("[ConfigurationManager] - Migrate(): Migrating root-level configurations...");
-            //ROOT LEVEL MIGRATIONS END
-
-            //CHILDREN LEVEL MIGRATIONS
-            Logger.LogToFile("[ConfigurationManager] - Migrate(): Migrating children-level configurations...");
-            if (root.TryGetProperty("RegisteredClients", out var clientsEl) &&
-                clientsEl.ValueKind == JsonValueKind.Object)
+            foreach (var client in root.GetProperty("RegisteredClients").EnumerateObject())
             {
-                foreach (var clientProp in clientsEl.EnumerateObject())
+                var clientId = client.Name;
+                var clientObj = client.Value;
+                var path = ClientKeyPath(clientId);
+                var existing = await ReadKey(path);
+                byte[] bytes;
+                if (clientObj.TryGetProperty("NetworkEncryptionKey", out var oldNEK) &&
+                    oldNEK.ValueKind == JsonValueKind.String &&
+                    clientObj.TryGetProperty("NetworkEncryptionIV", out var oldNIV) &&
+                    oldNIV.ValueKind == JsonValueKind.String)
                 {
-                    var clientId = clientProp.Name;
-                    var clientObj = clientProp.Value;
+                    bytes = EncodeKey(oldNEK.GetString()!, oldNIV.GetString()!);
+                    if (existing != null && !existing.SequenceEqual(bytes))
+                        throw new IOException($"Conflicting encryption key for {clientId}.");
+                }
+                else
+                {
+                    if (clientObj.TryGetProperty("NetworkEncryptionKey", out _) ||
+                        clientObj.TryGetProperty("NetworkEncryptionIV", out _) || existing == null)
+                        throw new IOException($"Invalid legacy encryption key for {clientId}.");
+                    bytes = existing;
+                }
 
-                    if (current.RegisteredClients == null)
-                        current.RegisteredClients = new Dictionary<RoofClientID, RoofClientConfig>();
-
-                    if (!current.RegisteredClients.TryGetValue(clientId, out var clientCfg) || clientCfg == null)
-                    {
-                        clientCfg = new RoofClientConfig();
-                        current.RegisteredClients[clientId] = clientCfg;
-                    }
-
-                    var existing = await ReadKey(ClientKeyPath(clientId));
-                    byte[] bytes;
-                    if (clientObj.TryGetProperty("NetworkEncryptionKey", out var oldNEK) &&
-                        oldNEK.ValueKind == JsonValueKind.String &&
-                        clientObj.TryGetProperty("NetworkEncryptionIV", out var oldNIV) &&
-                        oldNIV.ValueKind == JsonValueKind.String)
-                    {
-                        bytes = EncodeKey(oldNEK.GetString()!, oldNIV.GetString()!);
-                        if (existing != null && !existing.SequenceEqual(bytes))
-                            throw new IOException($"Conflicting encryption key for {clientId}.");
-                    }
-                    else
-                    {
-                        if (clientObj.TryGetProperty("NetworkEncryptionKey", out _) ||
-                            clientObj.TryGetProperty("NetworkEncryptionIV", out _) || existing == null)
-                            throw new IOException($"Invalid legacy encryption key for {clientId}.");
-                        bytes = existing;
-                    }
-
-                    // Migration runs before host access is granted, even on an appliance.
-                    await WriteEncryptionKey(ClientKeyPath(clientId), bytes, true);
+                if (existing == null)
+                    await WriteEncryptionKey(path, bytes, overwrite: false, manageHost: manageHost);
+                else
+                {
+                    SetKeyPermissions(_keyDirectory, PRIVATE_DIRECTORY_FILE_MODE, manageHost);
+                    SetKeyPermissions(path, PRIVATE_FILE_FILE_MODE, manageHost);
                 }
             }
-
-            Logger.LogToFile("[ConfigurationManager] - Migrate(): Migration complete.");
-            return current;
         }
-        
+
         private static string ComputeLegacyConfigurationIntegrityHash(string rawJson)
         {
             // Older schemas included client keys in their serialized integrity hash.

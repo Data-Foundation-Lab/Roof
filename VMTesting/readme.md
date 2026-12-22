@@ -272,7 +272,9 @@ The stored object's first property is Sha256FileHash, the lowercase SHA-256 hex 
 
 Existing installs use the local configuration key first and fall back to /etc/Roof/keys only when it is absent. The chosen directory also supplies client keys. A malformed local key shadows a valid appliance key. Missing keys, malformed keys, bad ciphertext or a hash mismatch block startup with exit 1 and leave the original config intact. Managed mode requires the appliance store. The independent restart also tests lookup with the same keys at the appliance path.
 
-By source inspection, missing ManageHost defaults to false. For schema versions below 3 the integrity input is the parsed original object with Sha256FileHash removed and indentation reapplied. Versions below 2 migrate inline NetworkEncryptionKey and NetworkEncryptionIV or validate existing client files. The accepted installation is saved as schema 3. These migrations are outside the current checks.
+A missing `roof_config/config.json` permits first boot only when `roof_config/`, both key stores and both playgrounds are absent or empty. Any entry, including a hidden temporary file, blocks initialization. Inaccessible paths also block startup. A failed first boot can leave a key without a configuration. Preserve the entire installation and restore a matching configuration and keys from backup before retrying. Restarting will not generate a replacement identity.
+
+The independent VM test checks remnants, interrupted first boot, inaccessible files and invalid local keys alongside valid appliance keys. Schema 3 requires explicit ManageHost and HasCompletedInitialSetup fields. Older schemas default missing ManageHost to false. For schema versions below 3 the integrity input is the parsed original object with Sha256FileHash removed and indentation reapplied. Versions below 2 migrate inline NetworkEncryptionKey and NetworkEncryptionIV or validate existing client files. The accepted installation is saved as schema 3. These migrations are outside the current checks.
 
 ### Independent boundary checks
 

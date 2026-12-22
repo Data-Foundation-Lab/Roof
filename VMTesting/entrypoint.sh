@@ -87,6 +87,69 @@ verify_ownership() {
     [[ $(installation_snapshot "$keys" "$storage") == "$before" ]] || fail "Contender modified installation state."
 }
 
+reject_bootstrap() {
+    local result=0
+    timeout -k 2 10 "$engine" >failed.log 2>&1 || result=$?
+    [[ $result == 1 ]] || fail "Expected bootstrap rejection in $PWD, got $result."
+    ! grep -q 'ManageHost=' failed.log || fail "Failed bootstrap selected a runtime mode."
+}
+
+verify_incomplete_installations() (
+    cd "$(mktemp -d)"
+    mkdir roof_config keys playground
+    local path
+    for path in roof_config/.config.json.tmp keys/old.key playground/data /srv/roof/playground/appliance-only; do
+        echo untouched >"$path"
+        reject_bootstrap
+        [[ $(cat "$path") == untouched && ! -e roof_config/config.json && ! -e keys/roof_config.key ]] ||
+            fail "Replaced installation state with $path present."
+        mv "$path" saved
+    done
+
+    # Force a failure between key publication and configuration publication.
+    chmod 500 roof_config
+    reject_bootstrap
+    chmod 700 roof_config
+    [[ ! -e roof_config/config.json && $(stat -c %s keys/roof_config.key) == 48 ]] ||
+        fail "Expected a preserved installation key after configuration write failure."
+    cp keys/roof_config.key saved-key
+    reject_bootstrap
+    cmp saved-key keys/roof_config.key && [[ ! -e roof_config/config.json ]] ||
+        fail "Retried incomplete installation without explicit recovery."
+    echo "PASS installation remnants and interrupted initialization"
+)
+
+verify_local_key_rejection() (
+    cd "$(mktemp -d)"
+    reject_bootstrap
+    [[ ! -e roof_config/config.json && ! -e keys/roof_config.key ]] ||
+        fail "Ignored existing appliance keys."
+    cp -r /roof/roof_config .
+    mkdir keys
+    local key=keys/roof_config.key length
+    for length in 0 47 48 49; do
+        truncate -s "$length" "$key"
+        reject_bootstrap
+        [[ $(stat -c %s "$key") == "$length" ]] || fail "Replaced malformed key."
+    done
+    cp /etc/Roof/keys/roof_config.key "$key"
+    chmod 000 "$key"
+    reject_bootstrap
+    chmod 600 "$key"
+    chmod 000 keys
+    reject_bootstrap
+    chmod 700 keys
+    chmod 000 roof_config/config.json
+    reject_bootstrap
+    chmod 600 roof_config/config.json
+    cmp "$key" /etc/Roof/keys/roof_config.key
+    cmp roof_config/config.json /roof/roof_config/config.json
+    mv "$key" saved-key
+    mkfifo "$key"
+    reject_bootstrap
+    echo "PASS invalid and inaccessible local files with valid appliance keys"
+)
+
 verify_ownership_lifecycle() (
     # Use only disposable copies for failure injection and forced termination.
     cd "$(mktemp -d)"
@@ -101,16 +164,15 @@ verify_ownership_lifecycle() (
         cd "$(mktemp -d)"
         mkdir target
         ln -s target roof_config
-        local status=0
-        timeout -k 2 10 "$engine" >failed.log 2>&1 || status=$?
-        [[ $status == 1 && ! -e target/config.json && ! -e keys && ! -e playground ]] ||
+        reject_bootstrap
+        [[ ! -e target/config.json && ! -e keys && ! -e playground ]] ||
             fail "Unsafe configuration path did not block startup."
         grep -Fq 'Symbolic links are not permitted' Logs/*.log || fail "Missing path error diagnostic."
     )
 
     cp -r /roof/roof_config /roof/keys .
     mkdir playground
-    local directory writer attempt result=0
+    local directory writer attempt
     for directory in roof_config keys playground; do
         exec 9<"$directory"
         flock -n 9
@@ -120,8 +182,8 @@ verify_ownership_lifecycle() (
 
     mv roof_config/config.json saved
     echo corrupt >roof_config/config.json
-    timeout -k 2 10 "$engine" >failed.log 2>&1 || result=$?
-    [[ $result == 1 && $(cat roof_config/config.json) == corrupt ]] || fail "Bad configuration was accepted or replaced."
+    reject_bootstrap
+    [[ $(cat roof_config/config.json) == corrupt ]] || fail "Bad configuration was accepted or replaced."
     mv saved roof_config/config.json
 
     # Block a real request in its client key read. Hold the final save open too
@@ -256,7 +318,7 @@ else
         mv keys.saved keys
     fi
     mkdir /srv/roof/playground
-    echo untouched >/srv/roof/playground/appliance-only
+    verify_incomplete_installations
     run_engine
     verify_ownership_lifecycle
     before=$(key_digest keys)
@@ -265,6 +327,8 @@ else
 
     # Keep the original keys on the volume while testing the fallback on tmpfs.
     cp -a keys /etc/Roof/
+    verify_local_key_rejection
+    echo untouched >/srv/roof/playground/appliance-only
     mv keys keys.saved
     run_engine
     [[ ! -e keys && $(key_digest /etc/Roof/keys) == "$before" ]] || fail "Appliance key fallback changed the keys."
