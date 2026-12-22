@@ -223,39 +223,26 @@ namespace Roof.Engine.Managers
                 {
                     if (expectedClientId != null && !string.Equals(expectedClientId, rfClient.Key, StringComparison.Ordinal))
                         continue;
-                    if (File.Exists(ConfigurationManager.ClientKeyPath(rfClient.Key)))
+                    try
                     {
-                        try
-                        {
-                            var readClientNEKContent = await File.ReadAllBytesAsync(ConfigurationManager.ClientKeyPath(rfClient.Key));
-                
-                            if (readClientNEKContent.Length != 48)
-                                continue;
-
-                            byte[] readClientNEK = readClientNEKContent.Take(32).ToArray();  // AES-256 = 32 bytes
-                            byte[] readClientNIV = readClientNEKContent.Skip(32).Take(16).ToArray(); // AES block size = 16 bytes
-
-                            string loadedClientNEK = Convert.ToBase64String(readClientNEK);
-                            string loadedClientNIV = Convert.ToBase64String(readClientNIV);
-                            
-                            string possibleDecryptedPacket = Security.AES256.ManagedNetworkDecrypt(
-                                loadedClientNEK,
-                                loadedClientNIV,
-                                    packetBuffer,
-                                    packetBufferLength);
-
-                            if (possibleDecryptedPacket.IsStringJson())
-                            {
-                                authenticatedClientId = rfClient.Key;
-                                decryptedPacket = possibleDecryptedPacket;
-                                break;
-                            }
-                        }
-                        catch
-                        {
-                            // Wrong client key/IV for this packet. Try the next registered client.
+                        var key = await ConfigurationManager.ReadClientKey(rfClient.Key);
+                        if (key == null)
                             continue;
+
+                        string possibleDecryptedPacket = Security.AES256.ManagedNetworkDecrypt(
+                            key.Value.Key, key.Value.IV, packetBuffer, packetBufferLength);
+
+                        if (possibleDecryptedPacket.IsStringJson())
+                        {
+                            authenticatedClientId = rfClient.Key;
+                            decryptedPacket = possibleDecryptedPacket;
+                            break;
                         }
+                    }
+                    catch
+                    {
+                        // Wrong client key/IV for this packet. Try the next registered client.
+                        continue;
                     }
                 }
 
@@ -551,7 +538,6 @@ namespace Roof.Engine.Managers
                         encryption.FirstTimeTCPEncryptionKey, encryption.FirstTimeTCPEncryptionIV))
                     {
                         Logger.LogToFile("[ClientManager]: Failed to persist client registration.", LogSeverity.Danger);
-                        File.Delete(ConfigurationManager.ClientKeyPath(clientIdentifier));
                         throw new IOException("Failed to save client key.");
                     }
 
@@ -563,7 +549,7 @@ namespace Roof.Engine.Managers
                         Logger.LogToFile("[ClientManager]: Failed to persist client registration.", LogSeverity.Danger);
                         config.RegisteredClients.Remove(clientIdentifier);
                         config.HasCompletedInitialSetup = wasSetupComplete;
-                        File.Delete(ConfigurationManager.ClientKeyPath(clientIdentifier));
+                        ConfigurationManager.DeleteClientKey(clientIdentifier);
                         throw new IOException("Failed to save client registration.");
                     }
                     Logger.LogToFile("[ClientManager]: Client registration saved successfully.", LogSeverity.Neutral);

@@ -79,22 +79,12 @@ namespace Roof.Engine.Structs
                 if(!config.RegisteredClients.ContainsKey(ClientID))
                     return (null, null);
 
-                if(!File.Exists(ConfigurationManager.ClientKeyPath(ClientID)))
+                var key = await ConfigurationManager.ReadClientKey(ClientID);
+                if (key == null)
                     return (null, null);
-                
-                var readClientNEKContent = await File.ReadAllBytesAsync(ConfigurationManager.ClientKeyPath(ClientID));
-                
-                if (readClientNEKContent.Length != 48)
-                    return (null, null);
-
-                byte[] readClientNEK = readClientNEKContent.Take(32).ToArray();  // AES-256 = 32 bytes
-                byte[] readClientNIV = readClientNEKContent.Skip(32).Take(16).ToArray(); // AES block size = 16 bytes
-
-                string loadedClientNEK = Convert.ToBase64String(readClientNEK);
-                string loadedClientNIV = Convert.ToBase64String(readClientNIV);
 
                 return WithStateLock(client => client.IsDisposed ? (null, null) :
-                    client._encryptionInfo = (loadedClientNEK, loadedClientNIV));
+                    client._encryptionInfo = key.Value);
             }
             catch (Exception ex)
             {

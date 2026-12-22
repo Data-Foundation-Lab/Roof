@@ -52,21 +52,11 @@ namespace Roof.Engine.Managers
         private const UnixFileMode PRIVATE_FILE_FILE_MODE = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         private const UnixFileMode PRIVATE_DIRECTORY_FILE_MODE = PRIVATE_FILE_FILE_MODE | UnixFileMode.UserExecute;
 
-        internal static string InstallationRoot { get; } = Directory.GetCurrentDirectory();
-        private static string _keyRoot = InstallationRoot;
-        private static string KeyDirectory => SafePath.CanonicalizeUnder(Path.Combine(_keyRoot, "keys"), _keyRoot);
-        private static string _configurationEncryptionKeyFilePath =>
-            SafePath.CanonicalizeUnder(Path.Combine(KeyDirectory, "roof_config.key"), KeyDirectory);
-        private static readonly string _configurationFileDirectory = Path.Combine(InstallationRoot, "roof_config");
-        private static readonly string _configurationFilePath = Path.Combine(_configurationFileDirectory, "config.json");
-
-        internal static string ClientKeyPath(string clientID)
-        {
-            if (!SecurityManager.IsValidClientID(clientID))
-                throw new ArgumentException("Invalid client ID.");
-
-            return SafePath.CanonicalizeUnder(Path.Combine(KeyDirectory, $"{clientID}.key"), KeyDirectory);
-        }
+        internal static string InstallationRoot { get; private set; } = string.Empty;
+        private static string _configurationFilePath = string.Empty;
+        private static string _keyDirectory = string.Empty;
+        private static bool _usesApplianceKeys;
+        private static Func<string, UnixFileMode, Task> _setKeyPermissions = SetPrivatePermissions;
 
         // Only successful bootstrap can grant host access. Concurrent and repeated callers
         // share one decision, independent of the mutable configuration and key location.
@@ -79,28 +69,83 @@ namespace Roof.Engine.Managers
 
         private static RoofConfiguration _configuration = new();
 
-        private static async Task WriteEncryptionKey(string path, string nek, string niv, bool overwrite)
+        private static string ConfigurationKeyPath(string directory) =>
+            SafePath.CanonicalizeUnder(Path.Combine(directory, "roof_config.key"), directory);
+
+        private static string ClientKeyPath(string clientID)
         {
-            byte[] keyBytes = Convert.FromBase64String(nek);
-            byte[] ivBytes = Convert.FromBase64String(niv);
-            if (keyBytes.Length != 32 || ivBytes.Length != 16)
-                throw new ArgumentException("Encryption keys require a 32-byte key and a 16-byte IV.");
+            if (!SecurityManager.IsValidClientID(clientID))
+                throw new ArgumentException("Invalid client ID.", nameof(clientID));
 
-            var safeKeyDir = KeyDirectory;
-            var safeKeyFile = SafePath.CanonicalizeUnder(path, safeKeyDir);
-            Directory.CreateDirectory(safeKeyDir, PRIVATE_DIRECTORY_FILE_MODE);
-            if (HostManagementEnabled)
+            return SafePath.CanonicalizeUnder(Path.Combine(_keyDirectory, $"{clientID}.key"), _keyDirectory);
+        }
+
+        private static (string Directory, bool Appliance) ResolveKeyDirectory(bool existing)
+        {
+            var local = SafePath.CanonicalizeUnder(Path.Combine(InstallationRoot, "keys"), InstallationRoot);
+            if (!existing)
             {
-                string result = await Shell.ExecuteAsync(
-                    $"sudo chown root:root -- {SafePath.ShellQuote(safeKeyDir)} && sudo chmod 700 -- {SafePath.ShellQuote(safeKeyDir)}");
-                if (!string.IsNullOrEmpty(result))
-                    throw new IOException("Failed to secure encryption key directory: " + result);
+                Directory.CreateDirectory(local, PRIVATE_DIRECTORY_FILE_MODE);
+                return (local, false);
             }
-            else
-                File.SetUnixFileMode(safeKeyDir, PRIVATE_DIRECTORY_FILE_MODE);
 
-            // Write privately, then replace atomically so failed rotation leaves the old key intact.
-            string temporaryPath = safeKeyFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            // Probe both components so a non-directory parent or access error blocks fallback.
+            try
+            {
+                if ((File.GetAttributes(local) & FileAttributes.Directory) == 0)
+                    throw new IOException("Expected a directory for local keys.");
+                File.GetAttributes(ConfigurationKeyPath(local));
+                return (local, false);
+            }
+            catch (FileNotFoundException)
+            {
+                return (SafePath.CanonicalizeUnder("/etc/Roof/keys", "/etc/Roof"), true);
+            }
+        }
+
+        private static async Task<byte[]?> ReadIfPresent(string path)
+        {
+            try
+            {
+                return await File.ReadAllBytesAsync(path);
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+        }
+
+        private static async Task<byte[]?> ReadKey(string path)
+        {
+            var bytes = await ReadIfPresent(path);
+            if (bytes != null && bytes.Length != 48)
+                throw new InvalidDataException("Expected a 48-byte encryption key file.");
+            return bytes;
+        }
+
+        private static Task SetPrivatePermissions(string path, UnixFileMode mode)
+        {
+            File.SetUnixFileMode(path, mode);
+            return Task.CompletedTask;
+        }
+
+        private static async Task SetAppliancePermissions(string path, UnixFileMode mode)
+        {
+            var quoted = SafePath.ShellQuote(path);
+            var result = await Shell.ExecuteAsync(
+                $"sudo chown root:root -- {quoted} && sudo chmod {Convert.ToString((int)mode, 8)} -- {quoted}");
+            if (!string.IsNullOrEmpty(result))
+                throw new IOException("Failed to secure appliance key storage: " + result);
+        }
+
+        private static async Task WriteEncryptionKey(string path, byte[] bytes, bool overwrite)
+        {
+            if (bytes.Length != 48)
+                throw new ArgumentException("Expected a 48-byte encryption key file.", nameof(bytes));
+
+            // The directory is already locked. Do not recreate it if it disappears.
+            await _setKeyPermissions(_keyDirectory, PRIVATE_DIRECTORY_FILE_MODE);
+            var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 await using (var stream = new FileStream(temporaryPath, new FileStreamOptions
@@ -111,67 +156,80 @@ namespace Roof.Engine.Managers
                     UnixCreateMode = PRIVATE_FILE_FILE_MODE
                 }))
                 {
-                    await stream.WriteAsync(keyBytes.Concat(ivBytes).ToArray());
+                    await stream.WriteAsync(bytes);
                 }
 
-                if (HostManagementEnabled)
-                {
-                    string result = await Shell.ExecuteAsync(
-                        $"sudo chown root:root -- {SafePath.ShellQuote(temporaryPath)} && sudo chmod 600 -- {SafePath.ShellQuote(temporaryPath)}");
-                    if (!string.IsNullOrEmpty(result))
-                        throw new IOException("Failed to secure encryption key file: " + result);
-                }
-
-                SafePath.CanonicalizeUnder(safeKeyFile, safeKeyDir);
-                File.Move(temporaryPath, safeKeyFile, overwrite);
+                await _setKeyPermissions(temporaryPath, PRIVATE_FILE_FILE_MODE);
+                SafePath.CanonicalizeUnder(path, _keyDirectory);
+                File.Move(temporaryPath, path, overwrite);
             }
             finally
             {
-                if (File.Exists(temporaryPath))
-                    File.Delete(temporaryPath);
+                File.Delete(temporaryPath);
             }
         }
 
-        private static async Task<bool> CreateConfigEncryptionKey()
+        private static async Task WriteConfigurationFile(byte[] ciphertext)
         {
+            var path = SafePath.CanonicalizeUnder(_configurationFilePath, InstallationRoot);
+            var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                var encryptionKey = Security.AES256.GenerateAESIVAndKey();
-                await WriteEncryptionKey(_configurationEncryptionKeyFilePath, encryptionKey.Item2, encryptionKey.Item1, false);
-                return true;
+                await File.WriteAllBytesAsync(temporaryPath, ciphertext);
+                File.Move(temporaryPath, SafePath.CanonicalizeUnder(path, InstallationRoot), true);
             }
-            catch (Exception ex)
+            finally
             {
-                Logger.LogExceptionToFile("[ConfigurationManager]: Failed to create configuration encryption key.", ex);
-                return false;
+                File.Delete(temporaryPath);
             }
         }
 
-        private static async Task<bool> CreateRoofClientNetworkEncryptionKey(string clientID, string nek, string niv)
+        private static byte[] EncodeKey(string key, string iv)
         {
-            var path = ClientKeyPath(clientID);
-            if (File.Exists(path))
-            {
-                // A retry must not silently accept an unrelated or damaged existing key.
-                var expected = Convert.FromBase64String(nek).Concat(Convert.FromBase64String(niv)).ToArray();
-                var existing = await File.ReadAllBytesAsync(path);
-                if (Convert.FromBase64String(nek).Length != 32 || Convert.FromBase64String(niv).Length != 16 ||
-                    !existing.SequenceEqual(expected))
-                    return false;
-            }
+            byte[] keyBytes = Convert.FromBase64String(key);
+            byte[] ivBytes = Convert.FromBase64String(iv);
+            if (keyBytes.Length != 32 || ivBytes.Length != 16)
+                throw new ArgumentException("Encryption keys require a 32-byte key and a 16-byte IV.");
 
-            return await SaveRoofClientNetworkEncryptionKeyCore(clientID, nek, niv);
+            return keyBytes.Concat(ivBytes).ToArray();
         }
 
-        public static Task<bool> SaveRoofClientNetworkEncryptionKey(string clientID, string nek, string niv) =>
-            IsInstallationOwner ? SaveRoofClientNetworkEncryptionKeyCore(clientID, nek, niv)
-                : Task.FromResult(BlockOperation("Saving a client key requires installation ownership."));
+        private static (string Key, string IV) DecodeKey(byte[] bytes) =>
+            (Convert.ToBase64String(bytes, 0, 32), Convert.ToBase64String(bytes, 32, 16));
 
-        private static async Task<bool> SaveRoofClientNetworkEncryptionKeyCore(string clientID, string nek, string niv)
+        private static async Task<(string Key, string IV)> ReadConfigurationKey()
         {
+            var path = ConfigurationKeyPath(_keyDirectory);
+            var bytes = await ReadKey(path);
+            if (bytes == null)
+                throw new FileNotFoundException("Missing configuration key.");
+
+            return DecodeKey(bytes);
+        }
+
+        internal static async Task<(string Key, string IV)?> ReadClientKey(string clientID)
+        {
+            if (!IsInstallationOwner)
+                return null;
+            var bytes = await ReadKey(ClientKeyPath(clientID));
+            return bytes == null ? null : DecodeKey(bytes);
+        }
+
+        internal static void DeleteClientKey(string clientID)
+        {
+            if (!IsInstallationOwner)
+                throw new InvalidOperationException("Deleting a client key requires installation ownership.");
+            File.Delete(ClientKeyPath(clientID));
+        }
+
+        public static async Task<bool> SaveRoofClientNetworkEncryptionKey(string clientID, string nek, string niv)
+        {
+            if (!IsInstallationOwner)
+                return BlockOperation("Saving a client key requires installation ownership.");
+
             try
             {
-                await WriteEncryptionKey(ClientKeyPath(clientID), nek, niv, true);
+                await WriteEncryptionKey(ClientKeyPath(clientID), EncodeKey(nek, niv), true);
                 return true;
             }
             catch (Exception ex)
@@ -188,27 +246,23 @@ namespace Roof.Engine.Managers
             var ownership = new InstallationOwnership();
             try
             {
+                InstallationRoot = Directory.GetCurrentDirectory();
                 if (!ownership.TryAcquire(InstallationRoot))
                     return false;
 
-                SafePath.CanonicalizeUnder(_configurationFilePath, InstallationRoot);
-                Directory.CreateDirectory(_configurationFileDirectory);
-                if (!ownership.TryAcquire(_configurationFileDirectory))
+                var configDirectory = SafePath.CanonicalizeUnder(Path.Combine(InstallationRoot, "roof_config"), InstallationRoot);
+                Directory.CreateDirectory(configDirectory);
+                if (!ownership.TryAcquire(configDirectory))
                     return false;
 
-                bool existing = File.Exists(_configurationFilePath);
-                if (existing && !File.Exists(_configurationEncryptionKeyFilePath))
-                    _keyRoot = "/etc/Roof";
-                if (!existing)
-                    Directory.CreateDirectory(KeyDirectory, PRIVATE_DIRECTORY_FILE_MODE);
-
-                // Even an unmanaged legacy configuration can use the appliance keys.
-                if (!ownership.TryAcquire(KeyDirectory))
+                _configurationFilePath = SafePath.CanonicalizeUnder(Path.Combine(configDirectory, "config.json"), configDirectory);
+                var contents = await ReadIfPresent(_configurationFilePath);
+                (_keyDirectory, _usesApplianceKeys) = ResolveKeyDirectory(contents != null);
+                if (!ownership.TryAcquire(_keyDirectory))
                     return false;
 
-                if (existing)
+                if (contents != null)
                 {
-                    var contents = await File.ReadAllBytesAsync(_configurationFilePath);
                     if (await LoadConfiguration(contents, ownership) == null)
                         return false;
                 }
@@ -216,12 +270,17 @@ namespace Roof.Engine.Managers
                 {
                     if (!TryAcquirePlaygroundOwnership(ownership, false))
                         return false;
-                    if (!File.Exists(_configurationEncryptionKeyFilePath) && !await CreateConfigEncryptionKey())
-                        return false;
+                    if (await ReadKey(ConfigurationKeyPath(_keyDirectory)) == null)
+                    {
+                        var (iv, key) = Security.AES256.GenerateAESIVAndKey();
+                        await WriteEncryptionKey(ConfigurationKeyPath(_keyDirectory), EncodeKey(key, iv), false);
+                    }
                     if (!await CreateDefaultConfigurationFile())
                         return false;
                 }
 
+                if (HostManagementEnabled)
+                    _setKeyPermissions = SetAppliancePermissions;
                 _installationOwnership = ownership;
                 return true;
             }
@@ -314,39 +373,10 @@ namespace Roof.Engine.Managers
                     RoofConfigurationJSONContext.Default.RoofConfiguration
                 );
 
-                if (!File.Exists(_configurationEncryptionKeyFilePath))
-                {
-                    Logger.LogToFile("[ConfigurationManager] - SaveConfiguration(): Failed to find config encryption key.", LogSeverity.Danger);
-                    return false;
-                }
-                
-                var readConfigEncryptionKeyContent = await File.ReadAllBytesAsync(_configurationEncryptionKeyFilePath);
-                
-                if (readConfigEncryptionKeyContent.Length != 48)
-                {
-                    Logger.LogToFile("[ConfigurationManager] - SaveConfiguration(): Config encryption key file is invalid.", LogSeverity.Danger);
-                    return false;
-                }
-                
-                byte[] readCfgEncKey = readConfigEncryptionKeyContent.Take(32).ToArray();  // AES-256 = 32 bytes
-                byte[] readCfgEncIV = readConfigEncryptionKeyContent.Skip(32).Take(16).ToArray(); // AES block size = 16 bytes
-
-                string loadedCfgEncKey = Convert.ToBase64String(readCfgEncKey);
-                string loadedCfgEncIV = Convert.ToBase64String(readCfgEncIV);
-                
+                var (loadedCfgEncKey, loadedCfgEncIV) = await ReadConfigurationKey();
                 byte[] encryptedConfig = Security.AES256.ManagedNetworkEncrypt(loadedCfgEncKey, loadedCfgEncIV, serialisedJsonConfig);
                 
-                string temporaryPath = _configurationFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    await File.WriteAllBytesAsync(temporaryPath, encryptedConfig);
-                    File.Move(temporaryPath, _configurationFilePath, true);
-                }
-                finally
-                {
-                    if (File.Exists(temporaryPath))
-                        File.Delete(temporaryPath);
-                }
+                await WriteConfigurationFile(encryptedConfig);
                 configuration.Sha256FileHash = snapshot.Sha256FileHash;
                 _configuration = configuration;
                 return true;
@@ -362,26 +392,7 @@ namespace Roof.Engine.Managers
         {
             try
             {
-                if (!File.Exists(_configurationEncryptionKeyFilePath))
-                {
-                    Logger.LogToFile("[ConfigurationManager] - LoadConfiguration(): Failed to find config encryption key.", LogSeverity.Danger);
-                    return null;
-                }
-                
-                var readConfigEncryptionKeyContent = await File.ReadAllBytesAsync(_configurationEncryptionKeyFilePath);
-                
-                if (readConfigEncryptionKeyContent.Length != 48)
-                {
-                    Logger.LogToFile("[ConfigurationManager] - LoadConfiguration(): Config encryption key file is invalid.", LogSeverity.Danger);
-                    return null;
-                }
-                
-                byte[] readCfgEncKey = readConfigEncryptionKeyContent.Take(32).ToArray();  // AES-256 = 32 bytes
-                byte[] readCfgEncIV = readConfigEncryptionKeyContent.Skip(32).Take(16).ToArray(); // AES block size = 16 bytes
-
-                string loadedCfgEncKey = Convert.ToBase64String(readCfgEncKey);
-                string loadedCfgEncIV = Convert.ToBase64String(readCfgEncIV);
-                
+                var (loadedCfgEncKey, loadedCfgEncIV) = await ReadConfigurationKey();
                 string configFileContent = Security.AES256.ManagedNetworkDecrypt(loadedCfgEncKey, loadedCfgEncIV, readEncryptedConfigFileContent, readEncryptedConfigFileContent.Length);
 
                 if (!configFileContent.IsStringJson())
@@ -416,7 +427,7 @@ namespace Roof.Engine.Managers
                 }
                 
                 bool manageHost = deserialisedConfig.ManageHost;
-                if (manageHost && _keyRoot != "/etc/Roof")
+                if (manageHost && !_usesApplianceKeys)
                 {
                     BlockOperation("Managed installations require the appliance key store.");
                     return null;
@@ -499,29 +510,27 @@ namespace Roof.Engine.Managers
                         current.RegisteredClients[clientId] = clientCfg;
                     }
 
-                    // OLD -> NEW mappings
+                    var existing = await ReadKey(ClientKeyPath(clientId));
+                    byte[] bytes;
                     if (clientObj.TryGetProperty("NetworkEncryptionKey", out var oldNEK) &&
                         oldNEK.ValueKind == JsonValueKind.String &&
                         clientObj.TryGetProperty("NetworkEncryptionIV", out var oldNIV) &&
                         oldNIV.ValueKind == JsonValueKind.String)
                     {
-                        bool createRfCliNEKStatus = await CreateRoofClientNetworkEncryptionKey(clientId, oldNEK.GetString()!, oldNIV.GetString()!);
-                        
-                        if(!createRfCliNEKStatus)
-                            throw new IOException($"Failed to migrate roof client network encryption key for {clientId}.");
+                        bytes = EncodeKey(oldNEK.GetString()!, oldNIV.GetString()!);
+                        if (existing != null && !existing.SequenceEqual(bytes))
+                            throw new IOException($"Conflicting encryption key for {clientId}.");
                     }
                     else
                     {
                         if (clientObj.TryGetProperty("NetworkEncryptionKey", out _) ||
-                            clientObj.TryGetProperty("NetworkEncryptionIV", out _))
+                            clientObj.TryGetProperty("NetworkEncryptionIV", out _) || existing == null)
                             throw new IOException($"Invalid legacy encryption key for {clientId}.");
-
-                        var keyContent = await File.ReadAllBytesAsync(ClientKeyPath(clientId));
-                        if (keyContent.Length != 48 || !await SaveRoofClientNetworkEncryptionKeyCore(clientId,
-                                Convert.ToBase64String(keyContent.Take(32).ToArray()),
-                                Convert.ToBase64String(keyContent.Skip(32).ToArray())))
-                            throw new IOException($"Invalid encryption key for {clientId}.");
+                        bytes = existing;
                     }
+
+                    // Migration runs before host access is granted, even on an appliance.
+                    await WriteEncryptionKey(ClientKeyPath(clientId), bytes, true);
                 }
             }
 
